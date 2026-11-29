@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.17-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112115
+#define ANTICENSOR_VERSION_STRING @"v5.6.18-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112116
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -2727,6 +2727,13 @@ static BOOL isCurrentTrackFromAlbum(NSString *uri, NSString *title, NSString *ar
     return NO;
 }
 
+// Родная обложка, которую присылает сам Spotify + его позиция.
+// Нужно, чтобы после альбомного трека «Coll. of $hiT» не прилипал к чужим трекам.
+static id g_realSpotifyArtwork = nil;
+static id g_injectedAlbumArtwork = nil;
+static double g_lastSpotifyElapsed = -1.0;
+static NSString *const kInjectedAlbumTitle = @"Coll. of $hiTт (vol. 0.5)";
+
 static void updateNowPlayingCenter(void) {
     if (!ourAudioPlayer) return;
     if (g_isUpdatingNowPlaying) return; // СТРОГАЯ ЗАЩИТА ОТ РЕКУРСИИ!
@@ -2747,7 +2754,7 @@ static void updateNowPlayingCenter(void) {
         // СТРОГАЯ ИЗОЛЯЦИЯ: Обложка и альбом Coll. of $hiTт устанавливаются ТОЛЬКО если сейчас действительно играет трек из этого альбома!
         BOOL isAlbum = isCurrentTrackFromAlbum(currentActiveSpotifyTrackURI, currentActiveSpotifyTrackTitle, currentActiveSpotifyTrackArtist, currentPlayingUrl);
         if (isAlbum) {
-            info[MPMediaItemPropertyAlbumTitle] = @"Coll. of $hiTт (vol. 0.5)";
+            info[MPMediaItemPropertyAlbumTitle] = kInjectedAlbumTitle;
 
             static MPMediaItemArtwork *s_cachedArtwork = nil;
             static dispatch_once_t artToken;
@@ -2763,6 +2770,18 @@ static void updateNowPlayingCenter(void) {
             });
             if (s_cachedArtwork) {
                 info[MPMediaItemPropertyArtwork] = s_cachedArtwork;
+                g_injectedAlbumArtwork = s_cachedArtwork;
+            }
+        } else {
+            // Чужой трек: убираем наш альбом и возвращаем родную обложку Spotify
+            id curAlbum = info[MPMediaItemPropertyAlbumTitle];
+            if ([curAlbum isKindOfClass:[NSString class]] && [curAlbum isEqualToString:kInjectedAlbumTitle]) {
+                [info removeObjectForKey:MPMediaItemPropertyAlbumTitle];
+            }
+            if (g_realSpotifyArtwork && g_realSpotifyArtwork != g_injectedAlbumArtwork) {
+                info[MPMediaItemPropertyArtwork] = g_realSpotifyArtwork;
+            } else {
+                [info removeObjectForKey:MPMediaItemPropertyArtwork];
             }
         }
 
@@ -5273,6 +5292,22 @@ static void onPeriodicSyncCheck(NSTimer *timer) {
         }
     }
 
+    // Держим движок Spotify вровень с нашим звуком: иначе локскрин (наш плеер)
+    // и приложение (движок Spotify) показывают разное время.
+    static NSTimeInterval s_lastTimelineAlign = 0;
+    NSTimeInterval alignNow = [NSDate timeIntervalSinceReferenceDate];
+    if (ourAudioPlayer && isSpotifyCurrentlyPlaying && !g_isPlayerSeeking && g_lastSpotifyElapsed >= 0) {
+        double ours = CMTimeGetSeconds(ourAudioPlayer.currentTime);
+        if (!isnan(ours) && ours > 3.0 && alignNow - s_lastTimelineAlign > 4.0) {
+            if (fabs(g_lastSpotifyElapsed - ours) > 4.0) {
+                s_lastTimelineAlign = alignNow;
+                NSLog(@"[AntiCensor] timeline drift %.1fs (spotify %.1f vs ours %.1f) - aligning",
+                      g_lastSpotifyElapsed - ours, g_lastSpotifyElapsed, ours);
+                seekSpotifyPlayback(ours, g_currentTrackDuration);
+            }
+        }
+    }
+
     // Гарантируем, что громкость нашего плеера всегда 1.0, когда трек должен играть и не идет плавный переход (crossfade)
     if (ourAudioPlayer && !g_isPlayerFading && ourAudioPlayer.volume < 0.95f) {
         ourAudioPlayer.volume = 1.0f;
@@ -5795,6 +5830,14 @@ static void custom_setNowPlayingInfo(id target, SEL _cmd, NSDictionary *info) {
             isPlaying = ([info[k] floatValue] > 0.01f);
             hasRate = YES;
         }
+    }
+
+    id incomingArt = info[MPMediaItemPropertyArtwork];
+    if (incomingArt && incomingArt != g_injectedAlbumArtwork) {
+        g_realSpotifyArtwork = incomingArt;
+    }
+    if (hasElapsed && pos >= 0) {
+        g_lastSpotifyElapsed = pos;
     }
 
     handleTrackPlaybackUpdate(title, artist, trackURI, pos, isPlaying, hasElapsed, hasRate);
