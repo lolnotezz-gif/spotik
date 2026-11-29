@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.19-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112117
+#define ANTICENSOR_VERSION_STRING @"v5.6.20-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112118
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -2639,7 +2639,6 @@ static void stopReplacementAudio(void) {
     isMutingSpotify = NO;
     applyMuteStateToAllUnits(); // Spotify возвращает свой звук на 100%!
 
-    // СТРОГАЯ ОЧИСТКА: Удаляем инжектированную обложку и альбом Coll. of $hiTт, чтобы у других треков Spotify отображалась ИХ родная обложка!
     @try {
         MPNowPlayingInfoCenter *center = [MPNowPlayingInfoCenter defaultCenter];
         NSDictionary *curr = center.nowPlayingInfo;
@@ -2729,11 +2728,43 @@ static BOOL isCurrentTrackFromAlbum(NSString *uri, NSString *title, NSString *ar
 }
 
 // Родная обложка, которую присылает сам Spotify + его позиция.
-// Нужно, чтобы после альбомного трека «Coll. of $hiT» не прилипал к чужим трекам.
 static id g_realSpotifyArtwork = nil;
 static id g_injectedAlbumArtwork = nil;
 static double g_lastSpotifyElapsed = -1.0;
 static NSString *const kInjectedAlbumTitle = @"Coll. of $hiTт (vol. 0.5)";
+
+// РќР°С…РѕРґРёРј РЅР°СЃС‚РѕСЏС‰СѓСЋ РѕР±Р»РѕР¶РєСѓ С‚РµРєСѓС‰РµРіРѕ С‚СЂРµРєР° РІ UI Spotify (СЃР°РјС‹Р№ Р±РѕР»СЊС€РѕР№
+// РєРІР°РґСЂР°С‚РЅС‹Р№ UIImageView РЅР° СЌРєСЂР°РЅРµ). РќСѓР¶РЅР°, С‡С‚РѕР±С‹ Dynamic Island РЅРµ РґРµСЂР¶Р°Р»
+// СЃС‚Р°СЂСѓСЋ В«РїСЂРёР»РёРїС€СѓСЋВ» РѕР±Р»РѕР¶РєСѓ, РєРѕРіРґР° Spotify РЅРµ РїСЂРёСЃС‹Р»Р°РµС‚ СЃРІРѕСЋ РІ Now Playing.
+static UIImage *findNowPlayingCoverImage(void) {
+    UIWindow *win = getKeyAppWindow();
+    if (!win) return nil;
+    UIImage *best = nil;
+    CGFloat bestArea = 0;
+    NSMutableArray *queue = [NSMutableArray arrayWithObject:win];
+    while (queue.count > 0) {
+        UIView *v = queue.firstObject;
+        [queue removeObjectAtIndex:0];
+        [queue addObjectsFromArray:v.subviews];
+        if (![v isKindOfClass:[UIImageView class]]) continue;
+        UIImageView *iv = (UIImageView *)v;
+        if (!iv.image || iv.hidden || iv.alpha < 0.1) continue;
+        if (v.tag == 0xAC888 || v.tag == NOWPLAYING_LYRICS_CARD_TAG) continue;
+        CGFloat w = iv.bounds.size.width, h = iv.bounds.size.height;
+        if (w < 90.0 || h < 90.0) continue;
+        if (fabs(w - h) > MAX(w, h) * 0.18) continue;
+        CGFloat area = w * h;
+        if (area > bestArea) {
+            bestArea = area;
+            best = iv.image;
+        }
+    }
+    return best;
+}
+
+static MPMediaItemArtwork *g_uiArtwork = nil;
+static NSString *g_uiArtworkKey = nil;
+static NSTimeInterval g_uiArtworkTrackSince = 0;
 
 static void updateNowPlayingCenter(void) {
     if (!ourAudioPlayer) return;
@@ -2752,44 +2783,37 @@ static void updateNowPlayingCenter(void) {
             info[MPMediaItemPropertyArtist] = currentActiveSpotifyTrackArtist;
         }
 
-        // СТРОГАЯ ИЗОЛЯЦИЯ: Обложка и альбом Coll. of $hiTт устанавливаются ТОЛЬКО если сейчас действительно играет трек из этого альбома!
-        BOOL isAlbum = isCurrentTrackFromAlbum(currentActiveSpotifyTrackURI, currentActiveSpotifyTrackTitle, currentActiveSpotifyTrackArtist, currentPlayingUrl);
-        if (isAlbum) {
-            info[MPMediaItemPropertyAlbumTitle] = kInjectedAlbumTitle;
-
-            static MPMediaItemArtwork *s_cachedArtwork = nil;
-            static dispatch_once_t artToken;
-            dispatch_once(&artToken, ^{
-                UIImage *coverImg = getAlbumArtworkImage();
-                if (coverImg) {
-                    if (@available(iOS 10.0, *)) {
-                        s_cachedArtwork = [[MPMediaItemArtwork alloc] initWithBoundsSize:coverImg.size requestHandler:^UIImage * _Nonnull(CGSize size) {
-                            return coverImg;
-                        }];
-                    }
-                }
-            });
-            if (s_cachedArtwork) {
-                info[MPMediaItemPropertyArtwork] = s_cachedArtwork;
-                g_injectedAlbumArtwork = s_cachedArtwork;
+        // ОБЛОЖКУ И АЛЬБОМ МЫ БОЛЬШЕ НЕ ПОДМЕНЯЕМ ВООБЩЕ.
+        // Dynamic Island / локскрин должны показывать то, что присылает сам Spotify.
+        // (Раньше для альбомных треков подставлялась наша обложка, iOS её запоминал,
+        // и потом она прилипала ко всем следующим трекам.)
+        // Здесь только чистим возможные остатки от старых версий.
+        id curAlbum = info[MPMediaItemPropertyAlbumTitle];
+        if ([curAlbum isKindOfClass:[NSString class]] && [curAlbum isEqualToString:kInjectedAlbumTitle]) {
+            [info removeObjectForKey:MPMediaItemPropertyAlbumTitle];
+        }
+        // Р’СЃРµРіРґР° РѕС‚РґР°С‘Рј СЃРёСЃС‚РµРјРµ РќРђРЎРўРћРЇР©РЈР® РѕР±Р»РѕР¶РєСѓ С‚РµРєСѓС‰РµРіРѕ С‚СЂРµРєР°. Р•СЃР»Рё Spotify
+        // РїСЂРёСЃР»Р°Р» СЃРІРѕСЋ вЂ” Р±РµСЂС‘Рј РµС‘, РёРЅР°С‡Рµ СЃРЅРёРјР°РµРј РµС‘ СЃ СЌРєСЂР°РЅР° РїР»РµРµСЂР° (Рё РєСЌС€РёСЂСѓРµРј).
+        NSString *artKey = currentActiveSpotifyTrackURI ?: currentActiveSpotifyTrackTitle ?: @"";
+        if (![artKey isEqualToString:g_uiArtworkKey ?: @""]) {
+            g_uiArtworkKey = [artKey copy];
+            g_uiArtwork = nil;
+            g_uiArtworkTrackSince = [NSDate timeIntervalSinceReferenceDate];
+        }
+        // РґР°С‘Рј UI 1.5 СЃ РЅР° СЃРјРµРЅСѓ РѕР±Р»РѕР¶РєРё РїРѕСЃР»Рµ РїРµСЂРµРєР»СЋС‡РµРЅРёСЏ С‚СЂРµРєР°
+        if (!g_uiArtwork && artKey.length > 0 &&
+            [NSDate timeIntervalSinceReferenceDate] - g_uiArtworkTrackSince > 1.5) {
+            UIImage *cover = findNowPlayingCoverImage();
+            if (cover) {
+                g_uiArtwork = [[MPMediaItemArtwork alloc] initWithBoundsSize:cover.size requestHandler:^UIImage * _Nonnull(CGSize size) {
+                    return cover;
+                }];
             }
-        } else {
-            // Чужой трек: убираем наш альбом и возвращаем родную обложку Spotify
-            id curAlbum = info[MPMediaItemPropertyAlbumTitle];
-            if ([curAlbum isKindOfClass:[NSString class]] && [curAlbum isEqualToString:kInjectedAlbumTitle]) {
-                [info removeObjectForKey:MPMediaItemPropertyAlbumTitle];
-            }
-            id curArt = info[MPMediaItemPropertyArtwork];
-            if (curArt == g_injectedAlbumArtwork) {
-                // в словаре лежит именно наша альбомная — возвращаем родную
-                if (g_realSpotifyArtwork) {
-                    info[MPMediaItemPropertyArtwork] = g_realSpotifyArtwork;
-                } else {
-                    [info removeObjectForKey:MPMediaItemPropertyArtwork];
-                }
-            } else if (!curArt && g_realSpotifyArtwork) {
-                info[MPMediaItemPropertyArtwork] = g_realSpotifyArtwork;
-            }
+        }
+        if (g_realSpotifyArtwork) {
+            info[MPMediaItemPropertyArtwork] = g_realSpotifyArtwork;
+        } else if (g_uiArtwork) {
+            info[MPMediaItemPropertyArtwork] = g_uiArtwork;
         }
 
         double ourPos = CMTimeGetSeconds(ourAudioPlayer.currentTime);
