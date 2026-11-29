@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.21-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112119
+#define ANTICENSOR_VERSION_STRING @"v5.6.22-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112120
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -6790,6 +6790,66 @@ static void performAntiCensorCloudSync(void) {
 
 @end
 
+static void presentLyricsSyncEditor(NSString *uri, NSString *title, NSString *artist, NSString *disp, NSString *lyrics) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        UIViewController *host = getTopViewController();
+        if (!host) return;
+        [AntiCensorLyricsSyncVC presentFrom:host uri:uri title:title artist:artist display:disp lyrics:lyrics];
+    });
+}
+
+// Единая точка входа: если текста нет — сначала просим вставить, потом сразу редактор.
+static void showSyncLyricsFlow(NSString *uri, NSString *title, NSString *artist, NSString *disp) {
+    dispatch_async(dispatch_get_main_queue(), ^{
+        NSString *lyrics = getLyricsForTrack(uri, title, artist);
+        if (lyrics.length > 0) {
+            presentLyricsSyncEditor(uri, title, artist, disp, lyrics);
+            return;
+        }
+        UIViewController *top = getTopViewController();
+        if (!top) return;
+        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"🎚 Синхронизация текста"
+                                                                       message:@"Сначала нужен текст песни. Вставь его сюда — сразу после этого откроется редактор синхронизации."
+                                                                preferredStyle:UIAlertControllerStyleAlert];
+        [alert addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull tf) {
+            tf.placeholder = @"Текст песни (можно построчно)";
+            tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+        }];
+        [alert addAction:[UIAlertAction actionWithTitle:@"📋 Вставить из буфера" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull a) {
+            NSString *clip = [UIPasteboard generalPasteboard].string ?: @"";
+            UIViewController *t2 = getTopViewController();
+            if (t2 && clip.length > 3) {
+                UIAlertController *a2 = [UIAlertController alertControllerWithTitle:@"🎚 Синхронизация текста"
+                                                                             message:[NSString stringWithFormat:@"Вставлено символов: %lu", (unsigned long)clip.length]
+                                                                      preferredStyle:UIAlertControllerStyleAlert];
+                [a2 addAction:[UIAlertAction actionWithTitle:@"Продолжить" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull x) {
+                    if (uri.length > 0) saveLyricsForTrack(uri, clip);
+                    if (title.length > 0) saveLyricsForTrack(title, clip);
+                    if (artist.length > 0 && title.length > 0) saveLyricsForTrack([NSString stringWithFormat:@"%@ - %@", artist, title], clip);
+                    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                        presentLyricsSyncEditor(uri, title, artist, disp, clip);
+                    });
+                }]];
+                [a2 addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+                [t2 presentViewController:a2 animated:YES completion:nil];
+            }
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Продолжить" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull a) {
+            NSString *text = alert.textFields.firstObject.text ?: @"";
+            text = [text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (text.length < 3) return;
+            if (uri.length > 0) saveLyricsForTrack(uri, text);
+            if (title.length > 0) saveLyricsForTrack(title, text);
+            if (artist.length > 0 && title.length > 0) saveLyricsForTrack([NSString stringWithFormat:@"%@ - %@", artist, title], text);
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                presentLyricsSyncEditor(uri, title, artist, disp, text);
+            });
+        }]];
+        [alert addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+        [top presentViewController:alert animated:YES completion:nil];
+    });
+}
+
 static void showLyricsManagerDialog(NSString *targetURI, NSString *targetTitle, NSString *targetArtist, NSString *displayTrack) {
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController *top = getTopViewController();
@@ -6839,18 +6899,12 @@ static void showLyricsManagerDialog(NSString *targetURI, NSString *targetTitle, 
                                                                     style:UIAlertActionStyleDefault
                                                                   handler:^(UIAlertAction * _Nonnull a) {
             dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                UIViewController *host = getTopViewController();
-                [AntiCensorLyricsSyncVC presentFrom:host
-                                                uri:uri
-                                              title:title
-                                             artist:artist
-                                            display:disp
-                                             lyrics:currentLyrics.length > 0 ? currentLyrics : nil];
+                showSyncLyricsFlow(uri, title, artist, disp);
             });
         }];
 
         [alert addAction:editAction];
-        if (hasLyrics) [alert addAction:manualSyncAction];
+        [alert addAction:manualSyncAction];
         [alert addAction:syncAction];
         if (deleteAction) [alert addAction:deleteAction];
         [alert addAction:cancelAction];
@@ -6913,6 +6967,13 @@ static void showAntiCensorMainOptionsDialog(NSString *targetURI, NSString *targe
                                                                style:UIAlertActionStyleDefault
                                                              handler:^(UIAlertAction * _Nonnull a) {
             showLyricsManagerDialog(uri, title, artist, displayTrack);
+        }];
+
+        // 3.1 Ручная синхронизация текста — ПРЯМО В ГЛАВНОМ МЕНЮ
+        UIAlertAction *syncLyricsAction = [UIAlertAction actionWithTitle:@"🎚 Синхронизировать текст с треком"
+                                                                    style:UIAlertActionStyleDefault
+                                                                  handler:^(UIAlertAction * _Nonnull a) {
+            showSyncLyricsFlow(uri, title, artist, displayTrack);
         }];
 
         // 4. Двустороннее сопряжение Мобилка <-> ПК
@@ -6984,6 +7045,7 @@ static void showAntiCensorMainOptionsDialog(NSString *targetURI, NSString *targe
 
         [sheet addAction:localFileAction];
         [sheet addAction:scAction];
+        [sheet addAction:syncLyricsAction];
         [sheet addAction:lyricsAction];
         [sheet addAction:cloudSyncAction];
         if (removeOverrideAction) [sheet addAction:removeOverrideAction];
