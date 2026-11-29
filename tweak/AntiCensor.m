@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.20-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112118
+#define ANTICENSOR_VERSION_STRING @"v5.6.21-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112119
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -6524,6 +6524,272 @@ static void performAntiCensorCloudSync(void) {
     });
 }
 
+#pragma mark - Manual Lyrics Sync Editor
+
+// Ручная синхронизация текста: играет трек, ты жмёшь «Отметить» на нужной строке,
+// ей присваивается текущее время. На выходе — LRC с таймингами.
+@interface AntiCensorLyricsSyncVC : UIViewController
+@property (nonatomic, copy) NSString *uri;
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, copy) NSString *artist;
+@property (nonatomic, copy) NSString *disp;
+@property (nonatomic, strong) NSArray<NSString *> *lines;
+@property (nonatomic, strong) NSMutableArray<NSNumber *> *times;
+@property (nonatomic, assign) NSInteger idx;
+@property (nonatomic, strong) UILabel *timeLabel;
+@property (nonatomic, strong) UILabel *hintLabel;
+@property (nonatomic, strong) UIScrollView *scroll;
+@property (nonatomic, strong) NSMutableArray<UILabel *> *labels;
+@property (nonatomic, strong) NSTimer *timer;
++ (void)presentFrom:(UIViewController *)host uri:(NSString *)uri title:(NSString *)title artist:(NSString *)artist display:(NSString *)disp lyrics:(NSString *)lyrics;
+@end
+
+@implementation AntiCensorLyricsSyncVC
+
++ (void)presentFrom:(UIViewController *)host uri:(NSString *)uri title:(NSString *)title artist:(NSString *)artist display:(NSString *)disp lyrics:(NSString *)lyrics {
+    if (!host || lyrics.length == 0) return;
+    AntiCensorLyricsSyncVC *vc = [[AntiCensorLyricsSyncVC alloc] init];
+    vc.uri = uri; vc.title = title; vc.artist = artist; vc.disp = disp;
+    NSMutableArray *clean = [NSMutableArray array];
+    for (NSString *raw in [lyrics componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
+        NSString *line = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (line.length == 0) continue;
+        // уже размеченный LRC: оставляем только текст
+        NSRange close = [line rangeOfString:@"]"];
+        if ([line hasPrefix:@"["] && close.location != NSNotFound) {
+            line = [[line substringFromIndex:close.location + 1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            if (line.length == 0) continue;
+        }
+        [clean addObject:line];
+    }
+    vc.lines = clean;
+    vc.times = [NSMutableArray array];
+    for (NSUInteger i = 0; i < clean.count; i++) [vc.times addObject:@(-1.0)];
+    vc.idx = 0;
+    vc.modalPresentationStyle = UIModalPresentationFullScreen;
+    [host presentViewController:vc animated:YES completion:nil];
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor colorWithRed:0.09 green:0.09 blue:0.09 alpha:1.0];
+
+    CGFloat w = self.view.bounds.size.width;
+    CGFloat h = self.view.bounds.size.height;
+
+    UILabel *head = [[UILabel alloc] initWithFrame:CGRectMake(20, 40, w - 40, 26)];
+    head.text = @"🎚 Синхронизация текста";
+    head.textColor = [UIColor whiteColor];
+    head.font = [UIFont boldSystemFontOfSize:19];
+    [self.view addSubview:head];
+
+    UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(20, 68, w - 40, 20)];
+    sub.text = self.disp ?: @"";
+    sub.textColor = [UIColor colorWithWhite:1.0 alpha:0.6];
+    sub.font = [UIFont systemFontOfSize:13];
+    [self.view addSubview:sub];
+
+    self.timeLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, 92, w - 40, 34)];
+    self.timeLabel.textColor = [UIColor colorWithRed:0.12 green:0.84 blue:0.38 alpha:1.0];
+    self.timeLabel.font = [UIFont monospacedDigitSystemFontOfSize:28 weight:UIFontWeightBold];
+    self.timeLabel.text = @"0:00.00";
+    [self.view addSubview:self.timeLabel];
+
+    self.hintLabel = [[UILabel alloc] initWithFrame:CGRectMake(20, 126, w - 40, 20)];
+    self.hintLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+    self.hintLabel.font = [UIFont systemFontOfSize:12];
+    self.hintLabel.text = @"Нажми «Отметить», когда строка зазвучит";
+    [self.view addSubview:self.hintLabel];
+
+    CGFloat bottomH = 210.0;
+    self.scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 150, w, h - 150 - bottomH)];
+    self.scroll.showsVerticalScrollIndicator = YES;
+    [self.view addSubview:self.scroll];
+
+    self.labels = [NSMutableArray array];
+    CGFloat y = 10.0;
+    for (NSUInteger i = 0; i < self.lines.count; i++) {
+        UILabel *lbl = [[UILabel alloc] init];
+        lbl.numberOfLines = 0;
+        lbl.font = [UIFont boldSystemFontOfSize:20];
+        lbl.text = self.lines[i];
+        lbl.tag = i;
+        CGSize maxS = CGSizeMake(w - 48, CGFLOAT_MAX);
+        CGRect b = [lbl.text boundingRectWithSize:maxS
+                                          options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                                       attributes:@{NSFontAttributeName: lbl.font}
+                                          context:nil];
+        CGFloat lh = MAX(26.0, ceil(b.size.height));
+        lbl.frame = CGRectMake(24, y, w - 48, lh);
+        [self.scroll addSubview:lbl];
+        [self.labels addObject:lbl];
+        y += lh + 14.0;
+        lbl.userInteractionEnabled = YES;
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onLineTap:)];
+        [lbl addGestureRecognizer:tap];
+    }
+    self.scroll.contentSize = CGSizeMake(w, y + 20);
+
+    CGFloat by = h - bottomH + 10;
+    UIButton *mark = [self buttonWithTitle:@"⏺  Отметить строку" frame:CGRectMake(20, by, w - 40, 54)
+                                     color:[UIColor colorWithRed:0.12 green:0.84 blue:0.38 alpha:1.0] text:[UIColor blackColor]];
+    [mark addTarget:self action:@selector(onMark) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:mark];
+
+    UIButton *undo = [self buttonWithTitle:@"↶ Назад" frame:CGRectMake(20, by + 62, (w - 52) / 2, 44)
+                                     color:[UIColor colorWithWhite:1.0 alpha:0.14] text:[UIColor whiteColor]];
+    [undo addTarget:self action:@selector(onUndo) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:undo];
+
+    UIButton *skip = [self buttonWithTitle:@"Пропустить ↷" frame:CGRectMake(32 + (w - 52) / 2, by + 62, (w - 52) / 2, 44)
+                                     color:[UIColor colorWithWhite:1.0 alpha:0.14] text:[UIColor whiteColor]];
+    [skip addTarget:self action:@selector(onSkip) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:skip];
+
+    UIButton *save = [self buttonWithTitle:@"💾 Сохранить и включить" frame:CGRectMake(20, by + 114, w - 40, 48)
+                                     color:[UIColor colorWithRed:0.12 green:0.84 blue:0.38 alpha:1.0] text:[UIColor blackColor]];
+    [save addTarget:self action:@selector(onSave) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:save];
+
+    UIButton *close = [self buttonWithTitle:@"Отмена" frame:CGRectMake(20, by + 168, w - 40, 32)
+                                      color:[UIColor clearColor] text:[UIColor colorWithWhite:1.0 alpha:0.7]];
+    close.titleLabel.font = [UIFont systemFontOfSize:14];
+    [close addTarget:self action:@selector(onClose) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:close];
+
+    [self refreshHighlight];
+}
+
+- (UIButton *)buttonWithTitle:(NSString *)title frame:(CGRect)frame color:(UIColor *)color text:(UIColor *)textColor {
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    b.frame = frame;
+    b.backgroundColor = color;
+    b.layer.cornerRadius = 14.0;
+    b.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    [b setTitle:title forState:UIControlStateNormal];
+    [b setTitleColor:textColor forState:UIControlStateNormal];
+    return b;
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    __weak typeof(self) weakSelf = self;
+    self.timer = [NSTimer scheduledTimerWithTimeInterval:0.1 repeats:YES block:^(NSTimer * _Nonnull t) {
+        __strong typeof(weakSelf) self2 = weakSelf;
+        if (!self2) return;
+        double pos = getCurrentSpotifyPreciseTime();
+        int m = (int)(pos / 60.0);
+        double s = pos - m * 60.0;
+        self2.timeLabel.text = [NSString stringWithFormat:@"%d:%05.2f", m, s];
+    }];
+}
+
+- (void)viewWillDisappear:(BOOL)animated {
+    [super viewWillDisappear:animated];
+    [self.timer invalidate];
+    self.timer = nil;
+}
+
+- (void)dealloc {
+    [self.timer invalidate];
+}
+
+- (void)refreshHighlight {
+    for (NSUInteger i = 0; i < self.labels.count; i++) {
+        UILabel *lbl = self.labels[i];
+        if ((NSInteger)i == self.idx) {
+            lbl.textColor = [UIColor whiteColor];
+            lbl.alpha = 1.0;
+        } else if (self.times[i].doubleValue >= 0) {
+            lbl.textColor = [UIColor colorWithRed:0.12 green:0.84 blue:0.38 alpha:1.0];
+            lbl.alpha = 0.85;
+        } else {
+            lbl.textColor = [UIColor colorWithWhite:1.0 alpha:0.42];
+            lbl.alpha = 1.0;
+        }
+    }
+    if (self.idx >= 0 && self.idx < (NSInteger)self.labels.count) {
+        UILabel *lbl = self.labels[self.idx];
+        CGFloat targetY = lbl.frame.origin.y - 16.0;
+        if (targetY < 0) targetY = 0;
+        CGFloat maxY = self.scroll.contentSize.height - self.scroll.bounds.size.height;
+        if (maxY < 0) maxY = 0;
+        if (targetY > maxY) targetY = maxY;
+        [self.scroll setContentOffset:CGPointMake(0, targetY) animated:YES];
+    }
+}
+
+- (void)markAt:(double)pos {
+    if (self.idx < 0 || self.idx >= (NSInteger)self.lines.count) return;
+    self.times[self.idx] = @(MAX(0.0, pos));
+    self.idx++;
+    [self refreshHighlight];
+}
+
+- (void)onMark {
+    [self markAt:getCurrentSpotifyPreciseTime()];
+}
+
+- (void)onLineTap:(UITapGestureRecognizer *)g {
+    NSInteger i = g.view.tag;
+    if (i >= 0 && i < (NSInteger)self.lines.count) {
+        self.idx = i;
+        [self refreshHighlight];
+    }
+}
+
+- (void)onUndo {
+    if (self.idx > 0) self.idx--;
+    if (self.idx < (NSInteger)self.times.count) self.times[self.idx] = @(-1.0);
+    [self refreshHighlight];
+}
+
+- (void)onSkip {
+    self.idx++;
+    [self refreshHighlight];
+}
+
+- (void)onClose {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+
+- (void)onSave {
+    NSMutableString *lrc = [NSMutableString string];
+    NSUInteger marked = 0;
+    for (NSUInteger i = 0; i < self.lines.count; i++) {
+        double t = self.times[i].doubleValue;
+        if (t < 0) continue;
+        int m = (int)(t / 60.0);
+        double s = t - m * 60.0;
+        [lrc appendFormat:@"[%02d:%05.2f]%@\n", m, s, self.lines[i]];
+        marked++;
+    }
+    if (marked == 0) {
+        showAntiCensorToast(@"⚠️ Ни одна строка не отмечена");
+        return;
+    }
+    NSString *text = [lrc copy];
+    if (self.uri.length > 0) saveLyricsForTrack(self.uri, text);
+    if (self.title.length > 0) saveLyricsForTrack(self.title, text);
+    if (self.artist.length > 0 && self.title.length > 0) {
+        saveLyricsForTrack([NSString stringWithFormat:@"%@ - %@", self.artist, self.title], text);
+    }
+    g_currentKaraokeTrackKey = nil;
+    g_currentKaraokeItems = nil;
+    g_currentKaraokeLabels = nil;
+    g_lastActiveKaraokeIdx = -1;
+    __weak typeof(self) weakSelf = self;
+    [self dismissViewControllerAnimated:YES completion:^{
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            checkAndSyncLyricsOnScreen();
+            showAntiCensorToast([NSString stringWithFormat:@"✅ Синхронизировано строк: %lu", (unsigned long)marked]);
+        });
+        (void)weakSelf;
+    }];
+}
+
+@end
+
 static void showLyricsManagerDialog(NSString *targetURI, NSString *targetTitle, NSString *targetArtist, NSString *displayTrack) {
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController *top = getTopViewController();
@@ -6569,7 +6835,22 @@ static void showLyricsManagerDialog(NSString *targetURI, NSString *targetTitle, 
 
         UIAlertAction *cancelAction = [UIAlertAction actionWithTitle:@"Закрыть" style:UIAlertActionStyleCancel handler:nil];
 
+        UIAlertAction *manualSyncAction = [UIAlertAction actionWithTitle:@"🎚 Синхронизировать текст вручную"
+                                                                    style:UIAlertActionStyleDefault
+                                                                  handler:^(UIAlertAction * _Nonnull a) {
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.35 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                UIViewController *host = getTopViewController();
+                [AntiCensorLyricsSyncVC presentFrom:host
+                                                uri:uri
+                                              title:title
+                                             artist:artist
+                                            display:disp
+                                             lyrics:currentLyrics.length > 0 ? currentLyrics : nil];
+            });
+        }];
+
         [alert addAction:editAction];
+        if (hasLyrics) [alert addAction:manualSyncAction];
         [alert addAction:syncAction];
         if (deleteAction) [alert addAction:deleteAction];
         [alert addAction:cancelAction];
