@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.18-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112116
+#define ANTICENSOR_VERSION_STRING @"v5.6.19-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112117
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -2715,7 +2715,8 @@ static BOOL isCurrentTrackFromAlbum(NSString *uri, NSString *title, NSString *ar
     NSString *lowStream = streamUrl.lowercaseString;
     if ([lowStream containsString:@"soundcloud"] || [lowStream containsString:@"sndcdn"]) return NO;
     if ([lowStream containsString:@"spotik-in4b.onrender.com/audio/"]) return YES;
-    if ([lowStream hasPrefix:@"file://"] || [lowStream hasPrefix:@"local://"]) return YES;
+    // ВАЖНО: любой локальный file:// — это НЕ альбом. Треки из кэша SoundCloud тоже
+    // играют с file://, и раньше из-за этого им подставлялась альбомная обложка.
     if (!uri || uri.length == 0) return NO;
     for (int i = 0; i < 12; i++) {
         NSString *idStr = [kAlbumURIs[i] stringByReplacingOccurrencesOfString:@"spotify:track:" withString:@""];
@@ -2778,10 +2779,16 @@ static void updateNowPlayingCenter(void) {
             if ([curAlbum isKindOfClass:[NSString class]] && [curAlbum isEqualToString:kInjectedAlbumTitle]) {
                 [info removeObjectForKey:MPMediaItemPropertyAlbumTitle];
             }
-            if (g_realSpotifyArtwork && g_realSpotifyArtwork != g_injectedAlbumArtwork) {
+            id curArt = info[MPMediaItemPropertyArtwork];
+            if (curArt == g_injectedAlbumArtwork) {
+                // в словаре лежит именно наша альбомная — возвращаем родную
+                if (g_realSpotifyArtwork) {
+                    info[MPMediaItemPropertyArtwork] = g_realSpotifyArtwork;
+                } else {
+                    [info removeObjectForKey:MPMediaItemPropertyArtwork];
+                }
+            } else if (!curArt && g_realSpotifyArtwork) {
                 info[MPMediaItemPropertyArtwork] = g_realSpotifyArtwork;
-            } else {
-                [info removeObjectForKey:MPMediaItemPropertyArtwork];
             }
         }
 
