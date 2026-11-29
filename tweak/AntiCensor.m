@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.22-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112120
+#define ANTICENSOR_VERSION_STRING @"v5.6.23-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112121
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -48,6 +48,7 @@ static void showAntiCensorMainOptionsDialog(NSString *targetURI, NSString *targe
 static void showSoundCloudInputPrompt(NSString *uri, NSString *title, NSString *artist, NSString *displayTrack, NSString *existingUrl);
 static void showLyricsManagerDialog(NSString *targetURI, NSString *targetTitle, NSString *targetArtist, NSString *displayTrack);
 static void showLyricsEditPrompt(NSString *uri, NSString *title, NSString *artist, NSString *displayTrack, NSString *existingLyrics);
+static void presentTextInput(UIViewController *host, NSString *header, NSString *initial, void (^done)(NSString *text));
 static NSString *getLyricsForTrack(NSString *uri, NSString *title, NSString *artist);
 static void saveLyricsForTrack(NSString *trackKey, NSString *lyrics);
 static void persistLyrics(NSDictionary *dict);
@@ -6432,50 +6433,23 @@ static void showLyricsEditPrompt(NSString *uri, NSString *title, NSString *artis
     dispatch_async(dispatch_get_main_queue(), ^{
         UIViewController *top = getTopViewController();
         if (!top) return;
-
-        UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"📝 Текст песни"
-                                                                        message:@"Вставьте текст песни (обычный или LRC с таймингами [00:15.20]):"
-                                                                 preferredStyle:UIAlertControllerStyleAlert];
-
-        [alert addTextFieldWithConfigurationHandler:^(UITextField * _Nonnull tf) {
-            tf.placeholder = @"Текст песни...";
-            tf.text = existingLyrics ?: @"";
-            tf.clearButtonMode = UITextFieldViewModeWhileEditing;
-        }];
-
-        UIAlertAction *pasteBtn = [UIAlertAction actionWithTitle:@"📋 Вставить из буфера" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull a) {
-            NSString *clip = [UIPasteboard generalPasteboard].string;
-            if (clip && clip.length > 0) {
-                showLyricsEditPrompt(uri, title, artist, displayTrack, clip);
+        NSString *disp = displayTrack;
+        presentTextInput(top, @"📝 Текст песни", existingLyrics, ^(NSString *text) {
+            if (!text || text.length < 3) return;
+            if (uri.length > 5) saveLyricsForTrack(uri, text);
+            if (title.length > 0) saveLyricsForTrack(title, text);
+            if (artist.length > 0 && title.length > 0) {
+                saveLyricsForTrack([NSString stringWithFormat:@"%@ - %@", artist, title], text);
             }
-        }];
-
-        UIAlertAction *saveBtn = [UIAlertAction actionWithTitle:@"💾 Сохранить и синхронизировать" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull a) {
-            NSString *text = alert.textFields.firstObject.text;
-            if (text && text.length > 0) {
-                // Save by URI for ALL track types (spotify:track:, spotify:local:, local://, etc.)
-                if (uri && uri.length > 5) saveLyricsForTrack(uri, text);
-                if (title && title.length > 0) saveLyricsForTrack(title, text);
-                if (artist && title) saveLyricsForTrack([NSString stringWithFormat:@"%@ - %@", artist, title], text);
-                if (displayTrack && displayTrack.length > 0) saveLyricsForTrack(displayTrack, text);
-                g_currentKaraokeTrackKey = nil;
-                g_currentKaraokeItems = nil;
-                g_currentKaraokeLabels = nil;
-                g_lastActiveKaraokeIdx = -1;
-                // Показываем текст сразу после закрытия алерта
-                dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.7 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
-                    checkAndSyncLyricsOnScreen();
-                });
-            }
-        }];
-
-        UIAlertAction *cancelBtn = [UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil];
-
-        [alert addAction:pasteBtn];
-        [alert addAction:saveBtn];
-        [alert addAction:cancelBtn];
-
-        [top presentViewController:alert animated:YES completion:nil];
+            if (disp.length > 0) saveLyricsForTrack(disp, text);
+            g_currentKaraokeTrackKey = nil;
+            g_currentKaraokeItems = nil;
+            g_currentKaraokeLabels = nil;
+            g_lastActiveKaraokeIdx = -1;
+            dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.6 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+                checkAndSyncLyricsOnScreen();
+            });
+        });
     });
 }
 
@@ -6524,6 +6498,150 @@ static void performAntiCensorCloudSync(void) {
     });
 }
 
+#pragma mark - Lyrics text helpers
+
+// Разбиваем текст на строки: по переносам, а если их нет — по концам предложений,
+// иначе по длине. Нужно потому, что однострочное поле ввода съедало переносы.
+static NSArray<NSString *> *splitLyricsIntoLines(NSString *text) {
+    if (text.length == 0) return @[];
+    NSString *clean = [text stringByReplacingOccurrencesOfString:@"\r\n" withString:@"\n"];
+    clean = [clean stringByReplacingOccurrencesOfString:@"\r" withString:@"\n"];
+    NSMutableArray<NSString *> *lines = [NSMutableArray array];
+    for (NSString *raw in [clean componentsSeparatedByString:@"\n"]) {
+        NSString *line = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (line.length == 0) continue;
+        [lines addObject:line];
+    }
+
+    // один гигантский абзац -> режем по . ! ? …
+    if (lines.count == 1 && [lines[0] length] > 100) {
+        NSString *one = lines[0];
+        NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"(?<=[.!?…])\\s+" options:0 error:nil];
+        NSArray *matches = [re matchesInString:one options:0 range:NSMakeRange(0, one.length)];
+        if (matches.count >= 2) {
+            NSMutableArray *parts = [NSMutableArray array];
+            NSUInteger last = 0;
+            for (NSTextCheckingResult *m in matches) {
+                NSRange r = NSMakeRange(last, m.range.location - last);
+                NSString *piece = [[one substringWithRange:r] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (piece.length > 0) [parts addObject:piece];
+                last = m.range.location + m.range.length;
+            }
+            if (last < one.length) {
+                NSString *tail = [[one substringFromIndex:last] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (tail.length > 0) [parts addObject:tail];
+            }
+            if (parts.count >= 2) lines = parts;
+        }
+    }
+
+    // всё ещё одна длинная строка -> режем по словам на куски ~70 символов
+    if (lines.count == 1 && [lines[0] length] > 140) {
+        NSMutableArray *chunks = [NSMutableArray array];
+        NSMutableString *cur = [NSMutableString string];
+        for (NSString *w in [lines[0] componentsSeparatedByString:@" "]) {
+            if (w.length == 0) continue;
+            if (cur.length + w.length + 1 > 70 && cur.length > 0) {
+                [chunks addObject:[cur copy]];
+                cur = [NSMutableString string];
+            }
+            if (cur.length > 0) [cur appendString:@" "];
+            [cur appendString:w];
+        }
+        if (cur.length > 0) [chunks addObject:[cur copy]];
+        if (chunks.count > 1) lines = chunks;
+    }
+    return lines;
+}
+
+// Многострочный ввод текста (UITextField съедал переносы строк)
+@interface AntiCensorTextInputVC : UIViewController
+@property (nonatomic, copy) NSString *header;
+@property (nonatomic, copy) NSString *initialText;
+@property (nonatomic, copy) void (^onDone)(NSString *text);
+@end
+
+@implementation AntiCensorTextInputVC
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = [UIColor colorWithRed:0.09 green:0.09 blue:0.09 alpha:1.0];
+    CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height;
+
+    UILabel *head = [[UILabel alloc] initWithFrame:CGRectMake(20, 44, w - 40, 24)];
+    head.text = self.header ?: @"Текст песни";
+    head.textColor = [UIColor whiteColor];
+    head.font = [UIFont boldSystemFontOfSize:18];
+    [self.view addSubview:head];
+
+    UITextView *tv = [[UITextView alloc] initWithFrame:CGRectMake(16, 80, w - 32, h - 80 - 130)];
+    tv.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.08];
+    tv.textColor = [UIColor whiteColor];
+    tv.font = [UIFont systemFontOfSize:16];
+    tv.layer.cornerRadius = 12.0;
+    tv.text = self.initialText ?: @"";
+    tv.tag = 991;
+    [self.view addSubview:tv];
+
+    UIButton *paste = [UIButton buttonWithType:UIButtonTypeSystem];
+    paste.frame = CGRectMake(16, h - 118, w - 32, 44);
+    paste.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
+    paste.layer.cornerRadius = 12.0;
+    [paste setTitle:@"📋 Вставить из буфера" forState:UIControlStateNormal];
+    [paste setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [paste addTarget:self action:@selector(onPaste:) forControlEvents:UIControlEventTouchUpInside];
+    paste.tag = 992;
+    [self.view addSubview:paste];
+
+    UIButton *save = [UIButton buttonWithType:UIButtonTypeSystem];
+    save.frame = CGRectMake(16, h - 66, (w - 40) / 2, 46);
+    save.backgroundColor = [UIColor colorWithRed:0.12 green:0.84 blue:0.38 alpha:1.0];
+    save.layer.cornerRadius = 12.0;
+    [save setTitle:@"Сохранить" forState:UIControlStateNormal];
+    [save setTitleColor:[UIColor blackColor] forState:UIControlStateNormal];
+    save.titleLabel.font = [UIFont boldSystemFontOfSize:16];
+    [save addTarget:self action:@selector(onSave) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:save];
+
+    UIButton *cancel = [UIButton buttonWithType:UIButtonTypeSystem];
+    cancel.frame = CGRectMake(24 + (w - 40) / 2, h - 66, (w - 40) / 2, 46);
+    cancel.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
+    cancel.layer.cornerRadius = 12.0;
+    [cancel setTitle:@"Отмена" forState:UIControlStateNormal];
+    [cancel setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    [cancel addTarget:self action:@selector(onCancel) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:cancel];
+}
+
+- (void)onPaste:(UIButton *)b {
+    UITextView *tv = (UITextView *)[self.view viewWithTag:991];
+    NSString *clip = [UIPasteboard generalPasteboard].string;
+    if (clip.length > 0 && tv) tv.text = clip;
+}
+
+- (void)onSave {
+    UITextView *tv = (UITextView *)[self.view viewWithTag:991];
+    NSString *text = [tv.text stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+    void (^done)(NSString *) = self.onDone;
+    [self dismissViewControllerAnimated:YES completion:^{
+        if (done) done(text ?: @"");
+    }];
+}
+
+- (void)onCancel {
+    [self dismissViewControllerAnimated:YES completion:nil];
+}
+@end
+
+static void presentTextInput(UIViewController *host, NSString *header, NSString *initial, void (^done)(NSString *text)) {
+    if (!host) return;
+    AntiCensorTextInputVC *vc = [[AntiCensorTextInputVC alloc] init];
+    vc.header = header;
+    vc.initialText = initial;
+    vc.onDone = done;
+    vc.modalPresentationStyle = UIModalPresentationFullScreen;
+    [host presentViewController:vc animated:YES completion:nil];
+}
+
 #pragma mark - Manual Lyrics Sync Editor
 
 // Ручная синхронизация текста: играет трек, ты жмёшь «Отметить» на нужной строке,
@@ -6550,18 +6668,19 @@ static void performAntiCensorCloudSync(void) {
     if (!host || lyrics.length == 0) return;
     AntiCensorLyricsSyncVC *vc = [[AntiCensorLyricsSyncVC alloc] init];
     vc.uri = uri; vc.title = title; vc.artist = artist; vc.disp = disp;
-    NSMutableArray *clean = [NSMutableArray array];
+    // убираем LRC-тайминги, затем умно режем на строки (в т.ч. склеенный абзац)
+    NSMutableString *stripped = [NSMutableString string];
     for (NSString *raw in [lyrics componentsSeparatedByCharactersInSet:[NSCharacterSet newlineCharacterSet]]) {
         NSString *line = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-        if (line.length == 0) continue;
-        // уже размеченный LRC: оставляем только текст
+        if (line.length == 0) { [stripped appendString:@"\n"]; continue; }
         NSRange close = [line rangeOfString:@"]"];
         if ([line hasPrefix:@"["] && close.location != NSNotFound) {
             line = [[line substringFromIndex:close.location + 1] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
-            if (line.length == 0) continue;
         }
-        [clean addObject:line];
+        [stripped appendString:line];
+        [stripped appendString:@"\n"];
     }
+    NSMutableArray *clean = [NSMutableArray arrayWithArray:splitLyricsIntoLines(stripped)];
     vc.lines = clean;
     vc.times = [NSMutableArray array];
     for (NSUInteger i = 0; i < clean.count; i++) [vc.times addObject:@(-1.0)];
