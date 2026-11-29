@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.23-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112121
+#define ANTICENSOR_VERSION_STRING @"v5.6.24-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112122
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -6511,6 +6511,29 @@ static NSArray<NSString *> *splitLyricsIntoLines(NSString *text) {
         NSString *line = [raw stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
         if (line.length == 0) continue;
         [lines addObject:line];
+    }
+
+    // Склеенный текст без точек: каждая строка в текстах песен обычно начинается
+    // с заглавной буквы. Режем перед заглавной, если перед ней буква (не запятая).
+    if (lines.count == 1 && [lines[0] length] > 60) {
+        NSString *one = lines[0];
+        NSRegularExpression *capRe = [NSRegularExpression regularExpressionWithPattern:@"(?<=[а-яёa-z0-9])\\s+(?=[А-ЯЁA-Z])" options:0 error:nil];
+        NSArray *capMatches = [capRe matchesInString:one options:0 range:NSMakeRange(0, one.length)];
+        if (capMatches.count >= 2) {
+            NSMutableArray *parts = [NSMutableArray array];
+            NSUInteger last = 0;
+            for (NSTextCheckingResult *m in capMatches) {
+                NSRange r = NSMakeRange(last, m.range.location - last);
+                NSString *piece = [[one substringWithRange:r] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (piece.length > 0) [parts addObject:piece];
+                last = m.range.location + m.range.length;
+            }
+            if (last < one.length) {
+                NSString *tail = [[one substringFromIndex:last] stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (tail.length > 0) [parts addObject:tail];
+            }
+            if (parts.count >= 2) lines = parts;
+        }
     }
 
     // один гигантский абзац -> режем по . ! ? …
