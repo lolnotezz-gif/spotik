@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.24-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112122
+#define ANTICENSOR_VERSION_STRING @"v5.6.25-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112123
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -900,7 +900,33 @@ static BOOL looksLikePlayableOverrideValue(NSString *val) {
     return [low hasPrefix:@"http"] || [low hasPrefix:@"local://"] || [low hasPrefix:@"file://"];
 }
 
+// Одноразовая починка: старые версии могли поставить «гробницу» на голое название
+// трека. Такие блокировки ломали замены у других треков — убираем их.
+static void cleanupTitleOnlyTombstonesOnce(void) {
+    NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
+    if ([d boolForKey:@"AntiCensor_TitleTombstoneCleanup_v2"]) return;
+    [d setBool:YES forKey:@"AntiCensor_TitleTombstoneCleanup_v2"];
+    [d synchronize];
+    NSMutableSet *set = getTombstoneSet(kDeletedOverridesDefaultsKey);
+    NSMutableArray *toRemove = [NSMutableArray array];
+    for (NSString *k in set) {
+        if (k.length < 2 || k.length > 40) continue;
+        if ([k containsString:@" - "] || [k containsString:@" — "] || [k containsString:@" • "] || [k containsString:@" – "]) continue;
+        if ([k hasPrefix:@"spotify:"]) continue;
+        if ([k hasPrefix:@"http"]) continue;
+        // 22-символьный bare track id оставляем
+        if (k.length == 22 && [k rangeOfCharacterFromSet:[NSCharacterSet whitespaceCharacterSet]].location == NSNotFound) continue;
+        [toRemove addObject:k];
+    }
+    if (toRemove.count > 0) {
+        setTombstoneKeys(toRemove, NO, NO);
+        NSLog(@"[AntiCensor] cleaned %lu title-only tombstones", (unsigned long)toRemove.count);
+    }
+}
+
 static NSMutableDictionary *loadAllOverrides(void) {
+    static dispatch_once_t onceCleanup;
+    dispatch_once(&onceCleanup, ^{ cleanupTitleOnlyTombstonesOnce(); });
     NSMutableDictionary *cleaned = [NSMutableDictionary dictionaryWithDictionary:getBuiltinDefaultOverrides()];
     NSString *path = getStorageFilePath();
     NSData *data = [NSData dataWithContentsOfFile:path];
@@ -1359,7 +1385,15 @@ static void saveOverride(NSString *trackKey, NSString *scUrl) {
         dict[normKey] = cleanVal;
         // Пользователь снова задал замену — снимаем гробницу со ВСЕХ ключей этого трека,
         // иначе окно замены снова увидит «удалено» и не применит новую ссылку.
-        NSArray *reviveKeys = trackLookupKeys(normKey, normKey, nil);
+        NSMutableArray *reviveKeys = [NSMutableArray arrayWithArray:trackLookupKeys(normKey, normKey, nil)];
+        // если ключ вида «артист - трек», снимаем блокировку и с отдельных частей
+        for (NSString *sep in @[@" - ", @" — ", @" • ", @" – "]) {
+            NSRange r = [normKey rangeOfString:sep];
+            if (r.location != NSNotFound && r.location > 0) {
+                NSString *right = [normKey substringFromIndex:r.location + r.length];
+                if (right.length >= 3) [reviveKeys addObject:normalizeKey(right)];
+            }
+        }
         setTombstoneKeys(reviveKeys, NO, NO);
         persistOverrides(dict);
         syncPushToCloud(normKey, cleanVal, NO);
@@ -1406,6 +1440,11 @@ static void deleteOverrideForTrack(NSString *uri, NSString *title, NSString *art
     // Блокируем ВСЕ варианты трека (uri/id/title/artist-title), а не только найденные в базе:
     // иначе builtin-дефолт под artist-title воскресит замену на следующем тике плеера.
     [keySet addObjectsFromArray:trackLookupKeys(uri, title, artist)];
+    // НО: голое название нельзя «гробить», если известен артист — иначе удаление одного
+    // трека убивает замены у ВСЕХ треков с таким же названием (и они «слетают» после рестарта).
+    if (artist.length >= 2 && title.length >= 2) {
+        [keySet removeObject:normalizeKey(title)];
+    }
     for (NSString *k in keySet) {
         [dict removeObjectForKey:k];
     }
@@ -6247,7 +6286,9 @@ static void showManageAllTracksDialog(void) {
     NSString *playKey = effectiveUri ?: (effectiveTitle ?: self.displayTrack);
     currentPlayingKey = nil;
     currentPlayingUrl = nil;
-    isSpotifyCurrentlyPlaying = YES;
+    // ВАЖНО: НЕ включаем принудительно. Если Spotify на паузе — замена тоже должна
+    // стоять на паузе, иначе трек играет «сам по себе».
+    NSLog(@"[AntiCensor] local file picked, Spotify playing state: %d", isSpotifyCurrentlyPlaying);
 
     // Сбрасываем кэш караоке, чтобы текст мгновенно обновился и связался с аудио
     g_currentKaraokeTrackKey = nil;
