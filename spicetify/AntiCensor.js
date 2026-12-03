@@ -1100,6 +1100,48 @@
     });
   }
 
+  // --- IMAGE FALLBACK (RU IP: i.scdn.co/mosaic.scdn.co часто заблокированы) ---
+  // Если обложка не загрузилась напрямую — перезапрашиваем её через публичный
+  // image-прокси, который качает картинку со своего сервера.
+  const IMG_PROXY_PREFIX = "https://wsrv.nl/?url=";
+  const SPOTIFY_IMG_HOST_RE = /(i\.scdn\.co|mosaic\.scdn\.co|image-cdn-[a-z0-9-]+\.spotifycdn\.com|spotifycdn\.com)/i;
+  const proxiedImage = (u) => IMG_PROXY_PREFIX + encodeURIComponent(u);
+  const isSpotifyImage = (u) => typeof u === "string" && SPOTIFY_IMG_HOST_RE.test(u) && !u.startsWith(IMG_PROXY_PREFIX);
+
+  function installImageFallback() {
+    // 1) <img> не загрузился (error не всплывает — слушаем в capture-фазе)
+    document.addEventListener("error", (e) => {
+      const el = e.target;
+      if (!el || el.tagName !== "IMG") return;
+      const src = el.getAttribute("src") || "";
+      if (!isSpotifyImage(src)) return;
+      try {
+        el.removeAttribute("srcset");
+        el.setAttribute("src", proxiedImage(src));
+        console.log("[AntiCensor PC] cover proxied:", src.slice(0, 60));
+      } catch (_) {}
+    }, true);
+
+    // 2) background-image в inline-стилях (карточки артистов, мозаики плейлистов)
+    const seen = new WeakSet();
+    const sweep = () => {
+      try {
+        const nodes = document.querySelectorAll('[style*="scdn.co"], [style*="spotifycdn.com"]');
+        nodes.forEach((el) => {
+          if (seen.has(el)) return;
+          const style = el.getAttribute("style") || "";
+          const m = style.match(/url\((['"]?)(https:\/\/[^)'"]+)\1\)/);
+          if (!m || !isSpotifyImage(m[2])) return;
+          seen.add(el);
+          el.setAttribute("style", style.split(m[2]).join(proxiedImage(m[2])));
+        });
+      } catch (_) {}
+    };
+    setInterval(sweep, 4000);
+    setTimeout(sweep, 1500);
+    console.log("[AntiCensor PC] image fallback installed");
+  }
+
   function setupTopbarButton() {
     if (!Spicetify?.Topbar?.Button) {
       setTimeout(setupTopbarButton, 400);
@@ -1829,6 +1871,7 @@
   }
 
   async function init() {
+    installImageFallback();
     await waitReady();
 
     purgeCorruptedLocalOverrides();
