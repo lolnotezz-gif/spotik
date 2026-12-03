@@ -1298,6 +1298,51 @@
     return u;
   }
 
+  // --- ГРОМКОСТЬ И ТЕКСТ: держим Spotify вровень с нашим аудио ---
+  // Spotify стоит на паузе (иначе был бы двойной звук), поэтому его текст и
+  // таймлайн не двигаются. Мы раз в ~700мс переставляем позицию Spotify на нашу,
+  // чтобы караоке/текст шли синхронно, и зеркалим громкость Spotify в наше аудио.
+  let lastLyricsSync = 0;
+  let lastAppliedVolume = -1;
+
+  function spotifyVolume() {
+    try { return Spicetify.Player?.getVolume ? Spicetify.Player.getVolume() : null; } catch (_) {}
+    try {
+      const v = Spicetify.Platform?.PlayerAPI?._state?.volume;
+      return typeof v === "number" ? v : null;
+    } catch (_) {}
+    return null;
+  }
+
+  function spotifySeek(ms) {
+    try { if (Spicetify.Player?.seek) { Spicetify.Player.seek(ms); return true; } } catch (_) {}
+    try {
+      if (Spicetify.Platform?.PlayerAPI?.seekTo) { Spicetify.Platform.PlayerAPI.seekTo(ms); return true; }
+    } catch (_) {}
+    return false;
+  }
+
+  function syncSpotifyToOurAudio() {
+    if (!isAntiCensorPlaying || !ourAudio) return;
+    const now = Date.now();
+
+    // 1) громкость Spotify -> наше аудио
+    const v = spotifyVolume();
+    if (typeof v === "number" && Math.abs(v - lastAppliedVolume) > 0.01) {
+      lastAppliedVolume = v;
+      setUserVolume(Math.max(0, Math.min(1, v)));
+    }
+
+    // 2) позиция Spotify -> наша (чтобы текст/караоке двигались)
+    if (now - lastLyricsSync > 700) {
+      lastLyricsSync = now;
+      const ours = Math.floor((ourAudio.currentTime || 0) * 1000);
+      if (ours > 0) spotifySeek(ours);
+    }
+  }
+
+  setInterval(syncSpotifyToOurAudio, 350);
+
   function stopReplacement() {
     activeSessionId++;
     currentPlayingTrackId = null;
