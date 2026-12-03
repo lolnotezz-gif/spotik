@@ -1326,18 +1326,24 @@
     if (!isAntiCensorPlaying || !ourAudio) return;
     const now = Date.now();
 
-    // 1) громкость Spotify -> наше аудио
+    // 1) громкость Spotify -> наше аудио.
+    // Spotify стоит на паузе, и на некоторых сборках getVolume() возвращает 0 —
+    // если принять такой 0, замена становится беззвучной. Поэтому 0 игнорируем.
     const v = spotifyVolume();
-    if (typeof v === "number" && Math.abs(v - lastAppliedVolume) > 0.01) {
+    if (typeof v === "number" && v > 0.02 && Math.abs(v - lastAppliedVolume) > 0.02) {
       lastAppliedVolume = v;
-      setUserVolume(Math.max(0, Math.min(1, v)));
+      setUserVolume(Math.max(0.02, Math.min(1, v)));
     }
 
-    // 2) позиция Spotify -> наша (чтобы текст/караоке двигались)
-    if (now - lastLyricsSync > 700) {
+    // 2) позиция Spotify -> наша (чтобы текст/караоке двигались).
+    // Редко и только при реальном расхождении: частые seek'и на паузе заставляли
+    // Spotify заново буферизовать трек.
+    if (now - lastLyricsSync > 2000) {
       lastLyricsSync = now;
       const ours = Math.floor((ourAudio.currentTime || 0) * 1000);
-      if (ours > 0) spotifySeek(ours);
+      let theirs = -1;
+      try { theirs = Spicetify.Player?.getProgress ? Spicetify.Player.getProgress() : -1; } catch (_) {}
+      if (ours > 0 && (theirs < 0 || Math.abs(theirs - ours) > 1500)) spotifySeek(ours);
     }
   }
 
@@ -1921,48 +1927,7 @@
     }
   }
 
-  // --- PLAYABILITY PATCH ---
-  // В РФ часть треков помечается Spotify как недоступные ("playable":false /
-  // COUNTRY_RESTRICTED), и клиент показывает «Этот трек недоступен».
-  // Переписываем ответы API на лету, как это уже делает iOS-твик.
-  function installPlayabilityPatch() {
-    if (window.__acPlayabilityPatched) return;
-    window.__acPlayabilityPatched = true;
-    const NEEDLE = /"(playable|is_playable)":false|COUNTRY_RESTRICTED|NOT_IN_CATALOG/;
-    const fixText = (t) => t
-      .replace(/"playable":false/g, '"playable":true')
-      .replace(/"is_playable":false/g, '"is_playable":true')
-      .replace(/"reason":"COUNTRY_RESTRICTED"/g, '"reason":"PLAYABLE"')
-      .replace(/"reason":"NOT_IN_CATALOG"/g, '"reason":"PLAYABLE"');
-
-    try {
-      const origFetch = window.fetch;
-      window.fetch = async function (input, init) {
-        const res = await origFetch.apply(this, arguments);
-        try {
-          const url = typeof input === "string" ? input : (input && input.url) || "";
-          if (!/spotify\.com|pathfinder|spclient/.test(url)) return res;
-          const ct = (res.headers && res.headers.get("content-type")) || "";
-          if (!ct.includes("json")) return res;
-          const text = await res.clone().text();
-          if (!NEEDLE.test(text)) return res;
-          return new Response(fixText(text), {
-            status: res.status,
-            statusText: res.statusText,
-            headers: res.headers,
-          });
-        } catch (_) {
-          return res;
-        }
-      };
-      console.log("[AntiCensor PC] playability patch installed");
-    } catch (e) {
-      console.warn("[AntiCensor PC] playability patch failed:", e);
-    }
-  }
-
   async function init() {
-    installPlayabilityPatch();
     installImageFallback();
     await waitReady();
 
