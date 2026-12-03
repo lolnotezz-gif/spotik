@@ -1424,6 +1424,62 @@ class AudioHandler(BaseHTTPRequestHandler):
             self.send_json(200, out, is_head=is_head)
             return
 
+        if parsed.path == '/img' and 'url' in params:
+            # Прокси обложек Spotify: в РФ i.scdn.co/mosaic.scdn.co часто недоступны,
+            # а наш сервер их достаёт. Кэшируем на диск, отдаём с длинным Cache-Control.
+            try:
+                raw = params['url'][0]
+                parsed_img = urllib.parse.urlparse(raw)
+                host = (parsed_img.hostname or "").lower()
+                allowed = ("scdn.co", "spotifycdn.com", "mosaic.scdn.co", "i.scdn.co", "image-cdn")
+                if not host or not any(host.endswith(a) or a in host for a in allowed):
+                    self.send_json(403, {"error": "host not allowed"}, is_head=is_head)
+                    return
+                img_dir = os.path.join(CACHE_DIR, "img")
+                os.makedirs(img_dir, exist_ok=True)
+                digest = hashlib.sha1(raw.encode("utf-8")).hexdigest()
+                cached_path = os.path.join(img_dir, digest)
+                if not os.path.exists(cached_path) or os.path.getsize(cached_path) < 100:
+                    req = urllib.request.Request(raw, headers={
+                        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120 Safari/537.36',
+                        'Accept': 'image/avif,image/webp,image/*,*/*;q=0.8',
+                        'Referer': 'https://open.spotify.com/',
+                    })
+                    with urllib.request.urlopen(req, timeout=15) as r:
+                        data = r.read()
+                        ctype = r.headers.get('Content-Type', 'image/jpeg')
+                    if not data:
+                        raise ValueError("empty image")
+                    tmp = f"{cached_path}.{threading.get_ident()}.tmp"
+                    with open(tmp, "wb") as f:
+                        f.write(data)
+                    os.replace(tmp, cached_path)
+                    with open(cached_path + ".type", "w") as f:
+                        f.write(ctype)
+                ctype = 'image/jpeg'
+                try:
+                    with open(cached_path + ".type", "r") as f:
+                        ctype = f.read().strip() or ctype
+                except OSError:
+                    pass
+                with open(cached_path, "rb") as f:
+                    body = f.read()
+                self.send_response(200)
+                self.send_cors()
+                self.send_header('Content-Type', ctype)
+                self.send_header('Content-Length', str(len(body)))
+                self.send_header('Cache-Control', 'public, max-age=604800, immutable')
+                self.end_headers()
+                if not is_head:
+                    self.wfile.write(body)
+            except Exception as e:
+                print("[AntiCensor] image proxy error:", e, flush=True)
+                self.send_response(404)
+                self.send_cors()
+                self.send_header('Content-Length', '0')
+                self.end_headers()
+            return
+
         if parsed.path == '/warm' and 'url' in params:
             # Готовим серверный MP3 заранее (в фоне), чтобы аварийный переход
             # на сервер был мгновенным. Стрим клиенту не отдаётся.
