@@ -1103,10 +1103,11 @@
   // --- IMAGE FALLBACK (RU IP: i.scdn.co/mosaic.scdn.co часто заблокированы) ---
   // Если обложка не загрузилась напрямую — перезапрашиваем её через публичный
   // image-прокси, который качает картинку со своего сервера.
-  const IMG_PROXY_PREFIX = "https://wsrv.nl/?url=";
+  const IMG_PROXY_PREFIX = "https://wsrv.nl/?url=";        // резервный внешний прокси
   const SPOTIFY_IMG_HOST_RE = /(i\.scdn\.co|mosaic\.scdn\.co|image-cdn-[a-z0-9-]+\.spotifycdn\.com|spotifycdn\.com)/i;
-  const proxiedImage = (u) => IMG_PROXY_PREFIX + encodeURIComponent(u);
-  const isSpotifyImage = (u) => typeof u === "string" && SPOTIFY_IMG_HOST_RE.test(u) && !u.startsWith(IMG_PROXY_PREFIX);
+  const ourImageProxy = (u) => `${activeServerUrl}/img?url=${encodeURIComponent(u)}`;
+  const externalImageProxy = (u) => IMG_PROXY_PREFIX + encodeURIComponent(u);
+  const isSpotifyImage = (u) => typeof u === "string" && SPOTIFY_IMG_HOST_RE.test(u);
 
   function installImageFallback() {
     // 1) <img> не загрузился (error не всплывает — слушаем в capture-фазе)
@@ -1114,11 +1115,16 @@
       const el = e.target;
       if (!el || el.tagName !== "IMG") return;
       const src = el.getAttribute("src") || "";
-      if (!isSpotifyImage(src)) return;
       try {
         el.removeAttribute("srcset");
-        el.setAttribute("src", proxiedImage(src));
-        console.log("[AntiCensor PC] cover proxied:", src.slice(0, 60));
+        if (isSpotifyImage(src)) {
+          // 1) наш мост, 2) внешний прокси как резерв
+          el.setAttribute("src", ourImageProxy(src));
+          console.log("[AntiCensor PC] cover -> bridge:", src.slice(0, 60));
+        } else if (src.startsWith(`${activeServerUrl}/img?url=`)) {
+          el.setAttribute("src", externalImageProxy(decodeURIComponent(src.split("url=")[1] || "")));
+          console.log("[AntiCensor PC] cover -> external proxy");
+        }
       } catch (_) {}
     }, true);
 
@@ -1133,7 +1139,7 @@
           const m = style.match(/url\((['"]?)(https:\/\/[^)'"]+)\1\)/);
           if (!m || !isSpotifyImage(m[2])) return;
           seen.add(el);
-          el.setAttribute("style", style.split(m[2]).join(proxiedImage(m[2])));
+          el.setAttribute("style", style.split(m[2]).join(ourImageProxy(m[2])));
         });
       } catch (_) {}
     };
