@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.28-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112126
+#define ANTICENSOR_VERSION_STRING @"v5.6.29-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112127
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -4847,9 +4847,11 @@ static void updateNowPlayingLyricsCard(UIView *win, double currentTime, NSString
         NSString *line = g_currentKaraokeItems[k].text;
         if (!line || line.length == 0) continue;
 
-        UIColor *color = (k == activeIdx) ? [UIColor whiteColor] : karaokeInactiveColor();
+        // Карточка «Текст» всегда на светлом фоне: активная строка — чёрная,
+        // остальные — чёрные с прозрачностью (как в нативном Spotify).
+        UIColor *color = (k == activeIdx) ? [UIColor blackColor] : [UIColor colorWithWhite:0.0 alpha:0.45];
         NSDictionary *attrs = @{
-            NSFontAttributeName: getSpotifyBoldFont(19.0),
+            NSFontAttributeName: getSpotifyBoldFont(20.0),
             NSForegroundColorAttributeName: color,
             NSParagraphStyleAttributeName: paraStyle
         };
@@ -6836,8 +6838,13 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
     self.hintLabel.text = @"Нажми «Отметить», когда строка зазвучит";
     [self.view addSubview:self.hintLabel];
 
+    // непрозрачная подложка под кнопками: текст списка не просвечивает
+    UIView *ctrlBg = [[UIView alloc] initWithFrame:CGRectMake(0, 196, w, 66)];
+    ctrlBg.backgroundColor = [UIColor colorWithRed:0.09 green:0.09 blue:0.09 alpha:1.0];
+    [self.view addSubview:ctrlBg];
+
     // Управление воспроизведением прямо в редакторе: иначе трек не запустить
-    CGFloat ctrlY = 150.0;
+    CGFloat ctrlY = 208.0;
     CGFloat ctrlH = 40.0;
     CGFloat ctrlW = (w - 64.0) / 3.0;
     self.playButton = [self buttonWithTitle:@"▶ Играть" frame:CGRectMake(20, ctrlY, ctrlW, ctrlH)
@@ -6856,9 +6863,15 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
     [self.view addSubview:fwd];
 
     CGFloat bottomH = 210.0;
-    self.scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 202, w, h - 202 - bottomH)];
+    self.scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 262, w, h - 262 - bottomH)];
     self.scroll.showsVerticalScrollIndicator = YES;
+    self.scroll.backgroundColor = [UIColor clearColor];
     [self.view addSubview:self.scroll];
+    // кнопки управления должны быть ПОВЕРХ списка, иначе они не получают тапы
+    [self.view bringSubviewToFront:self.playButton];
+    for (UIView *v in self.view.subviews) {
+        if ([v isKindOfClass:[UIButton class]] && v != self.playButton) [self.view bringSubviewToFront:v];
+    }
 
     self.labels = [NSMutableArray array];
     CGFloat y = 10.0;
@@ -7059,7 +7072,13 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
 
 - (void)onTogglePlay {
     if (!ourAudioPlayer) {
-        showAntiCensorToast(@"Сначала включи трек в Spotify");
+        // нет замены — показываем подсказку прямо в редакторе (тост под модалкой не видно)
+        self.hintLabel.textColor = [UIColor colorWithRed:1.0 green:0.45 blue:0.35 alpha:1.0];
+        self.hintLabel.text = @"Трек не играет — включи его в Spotify, потом вернись сюда";
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(3.0 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            self.hintLabel.textColor = [UIColor colorWithWhite:1.0 alpha:0.55];
+            self.hintLabel.text = @"Нажми «Отметить», когда строка зазвучит";
+        });
         return;
     }
     if (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
