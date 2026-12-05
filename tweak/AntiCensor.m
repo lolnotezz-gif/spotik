@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.26-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112124
+#define ANTICENSOR_VERSION_STRING @"v5.6.27-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112125
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -7969,6 +7969,39 @@ static void (*orig_presentViewController)(id, SEL, UIViewController *, BOOL, voi
 
 
 
+// Ловим ответы Spotify с текстом песни (color-lyrics) и превращаем их в LRC,
+// чтобы наш караоке-оверлей работал на ЛЮБОМ треке, а не только там, где текст
+// вручную добавлен. Пользовательские тексты никогда не перезаписываем.
+static NSString *lrcFromSpotifyLyricsData(NSData *data) {
+    if (!data || data.length < 40) return nil;
+    NSDictionary *json = [NSJSONSerialization JSONObjectWithData:data options:0 error:nil];
+    if (![json isKindOfClass:[NSDictionary class]]) return nil;
+    NSDictionary *lyrics = json[@"lyrics"];
+    if (![lyrics isKindOfClass:[NSDictionary class]]) lyrics = json;
+    NSArray *lines = lyrics[@"lines"];
+    if (![lines isKindOfClass:[NSArray class]] || lines.count == 0) return nil;
+
+    NSString *syncType = [lyrics[@"syncType"] description] ?: @"";
+    NSMutableString *out = [NSMutableString string];
+    for (NSDictionary *line in lines) {
+        if (![line isKindOfClass:[NSDictionary class]]) continue;
+        NSString *words = [line[@"words"] description] ?: @"";
+        words = [words stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+        if (words.length == 0) continue;
+        double ms = [line[@"startTimeMs"] doubleValue];
+        if (ms <= 0 && ![syncType isEqualToString:@"LINE_SYNCED"]) {
+            // без таймингов смысла нет — оставляем Spotify как есть
+            return nil;
+        }
+        double sec = ms / 1000.0;
+        int m = (int)(sec / 60.0);
+        double s = sec - m * 60.0;
+        [out appendFormat:@"[%02d:%05.2f]%@\n", m, s, words];
+    }
+    if (out.length < 20) return nil;
+    return [out copy];
+}
+
 static NSURLSessionDataTask *custom_dataTaskWithRequest_completionHandler(id self, SEL _cmd, NSURLRequest *request, void (^completionHandler)(NSData *, NSURLResponse *, NSError *)) {
     if (!completionHandler) {
         if (orig_dataTaskWithRequest_completionHandler) {
@@ -7984,6 +8017,41 @@ static NSURLSessionDataTask *custom_dataTaskWithRequest_completionHandler(id sel
                         [urlStr containsString:@"/album"];
 
     void (^wrappedHandler)(NSData *, NSURLResponse *, NSError *) = ^(NSData *data, NSURLResponse *response, NSError *error) {
+        // Автоподхват текста Spotify для текущего трека (если своего текста ещё нет)
+        NSString *respURL = request.URL.absoluteString ?: @"";
+        if (data && data.length > 200 && !error && [[respURL lowercaseString] containsString:@"lyric"]) {
+            // защита от чужого трека: текст применяем только если id из URL совпадает с текущим
+            NSString *pathPart = [[respURL componentsSeparatedByString:@"?"] firstObject];
+            NSString *urlTrackId = [pathPart componentsSeparatedByString:@"/"].lastObject ?: @"";
+            NSString *activeURI = currentActiveSpotifyTrackURI ?: @"";
+            if (urlTrackId.length >= 10 && activeURI.length > 0 && ![activeURI containsString:urlTrackId]) {
+                completionHandler(data, response, error);
+                return;
+            }
+            @try {
+                NSString *lrc = lrcFromSpotifyLyricsData(data);
+                if (lrc.length > 20) {
+                    NSString *uri = currentActiveSpotifyTrackURI;
+                    NSString *ttl = currentActiveSpotifyTrackTitle;
+                    NSString *art = currentActiveSpotifyTrackArtist;
+                    if (uri.length > 5 || ttl.length > 1) {
+                        dispatch_async(dispatch_get_global_queue(DISPATCH_QUEUE_PRIORITY_BACKGROUND, 0), ^{
+                            NSString *existing = getLyricsForTrack(uri, ttl, art);
+                            if (existing.length == 0) {
+                                if (uri.length > 5) saveLyricsForTrack(uri, lrc);
+                                if (ttl.length > 1) saveLyricsForTrack(ttl, lrc);
+                                if (art.length > 1 && ttl.length > 1) {
+                                    saveLyricsForTrack([NSString stringWithFormat:@"%@ - %@", art, ttl], lrc);
+                                }
+                                NSLog(@"[AntiCensor] Spotify lyrics captured for %@ (%lu lines)", ttl ?: uri, (unsigned long)[lrc componentsSeparatedByString:@"\n"].count);
+                                g_currentKaraokeTrackKey = nil;
+                                dispatch_async(dispatch_get_main_queue(), ^{ checkAndSyncLyricsOnScreen(); });
+                            }
+                        });
+                    }
+                }
+            } @catch (id ex) {}
+        }
         if (isPathfinder && data && data.length > 0 && !error) {
             NSString *jsonStr = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
             if (jsonStr && ([jsonStr containsString:@"\"playable\":false"] ||
