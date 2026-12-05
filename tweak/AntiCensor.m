@@ -6718,42 +6718,6 @@ static NSArray<NSString *> *splitLyricsIntoLines(NSString *text) {
     [self.view addSubview:cancel];
 }
 
-- (void)updatePlayButton {
-    BOOL playing = ourAudioPlayer && ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying;
-    NSString *title = playing ? @"⏸ Пауза" : @"▶ Играть";
-    if (![[self.playButton titleForState:UIControlStateNormal] isEqualToString:title]) {
-        [self.playButton setTitle:title forState:UIControlStateNormal];
-    }
-}
-
-- (void)onTogglePlay {
-    if (!ourAudioPlayer) {
-        showAntiCensorToast(@"Сначала включи трек в Spotify");
-        return;
-    }
-    if (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
-        [ourAudioPlayer pause];
-        isSpotifyCurrentlyPlaying = NO;
-    } else {
-        [[AVAudioSession sharedInstance] setActive:YES error:nil];
-        [ourAudioPlayer play];
-        isSpotifyCurrentlyPlaying = YES;
-    }
-    [self updatePlayButton];
-}
-
-- (void)seekRelative:(double)delta {
-    if (!ourAudioPlayer) return;
-    double t = CMTimeGetSeconds(ourAudioPlayer.currentTime) + delta;
-    if (isnan(t) || t < 0) t = 0;
-    safeSeekPlayerToTime(t);
-    seekSpotifyPlayback(t, g_currentTrackDuration);
-    [self refreshHighlight];
-}
-
-- (void)onSeekBack { [self seekRelative:-3.0]; }
-- (void)onSeekForward { [self seekRelative:3.0]; }
-
 - (void)dismissKeyboard {
     [self.view endEditing:YES];
 }
@@ -7084,6 +7048,42 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
     self.idx = i - 1;
     [self rebuildLabels];
 }
+
+- (void)updatePlayButton {
+    BOOL playing = ourAudioPlayer && ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying;
+    NSString *title = playing ? @"⏸ Пауза" : @"▶ Играть";
+    if (![[self.playButton titleForState:UIControlStateNormal] isEqualToString:title]) {
+        [self.playButton setTitle:title forState:UIControlStateNormal];
+    }
+}
+
+- (void)onTogglePlay {
+    if (!ourAudioPlayer) {
+        showAntiCensorToast(@"Сначала включи трек в Spotify");
+        return;
+    }
+    if (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
+        [ourAudioPlayer pause];
+        isSpotifyCurrentlyPlaying = NO;
+    } else {
+        [[AVAudioSession sharedInstance] setActive:YES error:nil];
+        [ourAudioPlayer play];
+        isSpotifyCurrentlyPlaying = YES;
+    }
+    [self updatePlayButton];
+}
+
+- (void)seekRelative:(double)delta {
+    if (!ourAudioPlayer) return;
+    double t = CMTimeGetSeconds(ourAudioPlayer.currentTime) + delta;
+    if (isnan(t) || t < 0) t = 0;
+    safeSeekPlayerToTime(t);
+    seekSpotifyPlayback(t, g_currentTrackDuration);
+    [self refreshHighlight];
+}
+
+- (void)onSeekBack { [self seekRelative:-3.0]; }
+- (void)onSeekForward { [self seekRelative:3.0]; }
 
 - (void)refreshHighlight {
     for (NSUInteger i = 0; i < self.labels.count; i++) {
