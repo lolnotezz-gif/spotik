@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.27-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112125
+#define ANTICENSOR_VERSION_STRING @"v5.6.28-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112126
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -37,6 +37,7 @@ static void presentAlbumNowPlayingScreen(int trackIdx);
 static void setupFloatingBadge(void);
 static void checkAndInjectProfileDrawerButton(void);
 static void checkAndSyncLyricsOnScreen(void);
+static UIColor *karaokeInactiveColor(void);
 static BOOL isFullScreenLyricsScrollView(UIScrollView *sv);
 static NSString *getServerURL(void);
 static void addAntiCensorRowToContextMenu(UIViewController *sheetVC);
@@ -4175,7 +4176,7 @@ static void seekSpotifyPlayback(double targetSeconds, double duration) {
                 lbl.alpha = 1.0f;
                 lbl.transform = CGAffineTransformIdentity;
             } else {
-                lbl.textColor = [UIColor blackColor];
+                lbl.textColor = karaokeInactiveColor();
                 lbl.alpha = 1.0f;
                 lbl.transform = CGAffineTransformIdentity;
             }
@@ -4846,7 +4847,7 @@ static void updateNowPlayingLyricsCard(UIView *win, double currentTime, NSString
         NSString *line = g_currentKaraokeItems[k].text;
         if (!line || line.length == 0) continue;
 
-        UIColor *color = (k == activeIdx) ? [UIColor whiteColor] : [UIColor blackColor];
+        UIColor *color = (k == activeIdx) ? [UIColor whiteColor] : karaokeInactiveColor();
         NSDictionary *attrs = @{
             NSFontAttributeName: getSpotifyBoldFont(19.0),
             NSForegroundColorAttributeName: color,
@@ -4956,6 +4957,19 @@ static void updateNowPlayingLyricsCard(UIView *win, double currentTime, NSString
         }
         [cQueue addObjectsFromArray:v.subviews];
     }
+}
+
+// Цвет неактивной строки зависит от фона: на тёмной теме чёрный текст невидим.
+static UIColor *karaokeInactiveColor(void) {
+    UIView *bg = g_activeKaraokeContainer.superview;
+    UIColor *c = bg.backgroundColor;
+    CGFloat r = 0, g = 0, b = 0, a = 0;
+    if (c && [c getRed:&r green:&g blue:&b alpha:&a]) {
+        CGFloat lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        if (lum < 0.45) return [UIColor colorWithWhite:1.0 alpha:0.45];   // тёмный фон
+        return [UIColor colorWithWhite:0.0 alpha:0.85];                    // светлый фон
+    }
+    return [UIColor colorWithWhite:1.0 alpha:0.45];
 }
 
 static void checkAndSyncLyricsOnScreen(void) {
@@ -5179,7 +5193,7 @@ static void checkAndSyncLyricsOnScreen(void) {
                     containerScroll.contentInsetAdjustmentBehavior = UIScrollViewContentInsetAdjustmentNever;
                 }
                 containerScroll.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
-                containerScroll.contentInset = UIEdgeInsetsMake(0, 0, 80.0, 0);
+                containerScroll.contentInset = UIEdgeInsetsMake(0, 0, 24.0, 0);
 
                 UITapGestureRecognizer *lyricsTap = [[UITapGestureRecognizer alloc] initWithTarget:[AntiCensorTapHandler sharedHandler] action:@selector(onLyricsContainerTapped:)];
                 lyricsTap.delegate = [AntiCensorTapHandler sharedHandler];
@@ -5194,7 +5208,7 @@ static void checkAndSyncLyricsOnScreen(void) {
                     lbl.numberOfLines = 0;
                     lbl.lineBreakMode = NSLineBreakByWordWrapping;
                     lbl.font = getSpotifyBoldFont(24.0);
-                    lbl.textColor = [UIColor blackColor];
+                    lbl.textColor = karaokeInactiveColor();
                     lbl.alpha = 1.0f;
                     lbl.transform = CGAffineTransformIdentity;
                     lbl.text = it.text;
@@ -5263,7 +5277,7 @@ static void checkAndSyncLyricsOnScreen(void) {
                             lbl.alpha = 1.0f;
                             lbl.transform = CGAffineTransformIdentity;
                         } else {
-                            lbl.textColor = [UIColor blackColor];
+                            lbl.textColor = karaokeInactiveColor();
                             lbl.alpha = 1.0f;
                             lbl.transform = CGAffineTransformIdentity;
                         }
@@ -5274,15 +5288,23 @@ static void checkAndSyncLyricsOnScreen(void) {
                 BOOL userRecentlyInteracted = (now - g_lastUserLyricsInteractionTime < 4.5);
 
                 // Плавное следование скролла за активной строкой (только один раз при смене строки)
-                if (!activeScroll.isDragging && !activeScroll.isDecelerating
+                // Скроллим только когда активная строка вышла из «удобной» зоны —
+                // иначе список дёргается на каждой смене строки.
+                if (!userRecentlyInteracted && !activeScroll.isDragging && !activeScroll.isDecelerating
                     && activeIdx >= 0 && activeIdx < (NSInteger)g_currentKaraokeLabels.count) {
                     UILabel *actLbl = g_currentKaraokeLabels[activeIdx];
-                    CGFloat targetY = actLbl.frame.origin.y - (activeScroll.bounds.size.height * 0.28);
-                    if (targetY < 0) targetY = 0;
-                    CGFloat maxY = activeScroll.contentSize.height - activeScroll.bounds.size.height + activeScroll.contentInset.bottom;
-                    if (maxY < 0) maxY = 0;
-                    if (targetY > maxY) targetY = maxY;
-                    [activeScroll setContentOffset:CGPointMake(0, targetY) animated:YES];
+                    CGFloat lineTop = actLbl.frame.origin.y;
+                    CGFloat lineBottom = lineTop + actLbl.frame.size.height;
+                    CGFloat visTop = activeScroll.contentOffset.y + 40.0;
+                    CGFloat visBottom = activeScroll.contentOffset.y + activeScroll.bounds.size.height - 140.0;
+                    if (lineTop < visTop || lineBottom > visBottom) {
+                        CGFloat targetY = lineTop - (activeScroll.bounds.size.height * 0.30);
+                        if (targetY < 0) targetY = 0;
+                        CGFloat maxY = activeScroll.contentSize.height - activeScroll.bounds.size.height + activeScroll.contentInset.bottom;
+                        if (maxY < 0) maxY = 0;
+                        if (targetY > maxY) targetY = maxY;
+                        [activeScroll setContentOffset:CGPointMake(0, targetY) animated:YES];
+                    }
                 }
             }
         }
@@ -6696,6 +6718,42 @@ static NSArray<NSString *> *splitLyricsIntoLines(NSString *text) {
     [self.view addSubview:cancel];
 }
 
+- (void)updatePlayButton {
+    BOOL playing = ourAudioPlayer && ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying;
+    NSString *title = playing ? @"⏸ Пауза" : @"▶ Играть";
+    if (![[self.playButton titleForState:UIControlStateNormal] isEqualToString:title]) {
+        [self.playButton setTitle:title forState:UIControlStateNormal];
+    }
+}
+
+- (void)onTogglePlay {
+    if (!ourAudioPlayer) {
+        showAntiCensorToast(@"Сначала включи трек в Spotify");
+        return;
+    }
+    if (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
+        [ourAudioPlayer pause];
+        isSpotifyCurrentlyPlaying = NO;
+    } else {
+        [[AVAudioSession sharedInstance] setActive:YES error:nil];
+        [ourAudioPlayer play];
+        isSpotifyCurrentlyPlaying = YES;
+    }
+    [self updatePlayButton];
+}
+
+- (void)seekRelative:(double)delta {
+    if (!ourAudioPlayer) return;
+    double t = CMTimeGetSeconds(ourAudioPlayer.currentTime) + delta;
+    if (isnan(t) || t < 0) t = 0;
+    safeSeekPlayerToTime(t);
+    seekSpotifyPlayback(t, g_currentTrackDuration);
+    [self refreshHighlight];
+}
+
+- (void)onSeekBack { [self seekRelative:-3.0]; }
+- (void)onSeekForward { [self seekRelative:3.0]; }
+
 - (void)dismissKeyboard {
     [self.view endEditing:YES];
 }
@@ -6744,10 +6802,16 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
 @property (nonatomic, assign) NSInteger idx;
 @property (nonatomic, strong) UILabel *timeLabel;
 @property (nonatomic, strong) UILabel *hintLabel;
+@property (nonatomic, strong) UIButton *playButton;
 @property (nonatomic, strong) UIScrollView *scroll;
 @property (nonatomic, strong) NSMutableArray<UILabel *> *labels;
 @property (nonatomic, strong) NSTimer *timer;
 + (void)presentFrom:(UIViewController *)host uri:(NSString *)uri title:(NSString *)title artist:(NSString *)artist display:(NSString *)disp lyrics:(NSString *)lyrics;
+- (void)updatePlayButton;
+- (void)onTogglePlay;
+- (void)seekRelative:(double)delta;
+- (void)onSeekBack;
+- (void)onSeekForward;
 @end
 
 @implementation AntiCensorLyricsSyncVC
@@ -6808,8 +6872,27 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
     self.hintLabel.text = @"Нажми «Отметить», когда строка зазвучит";
     [self.view addSubview:self.hintLabel];
 
+    // Управление воспроизведением прямо в редакторе: иначе трек не запустить
+    CGFloat ctrlY = 150.0;
+    CGFloat ctrlH = 40.0;
+    CGFloat ctrlW = (w - 64.0) / 3.0;
+    self.playButton = [self buttonWithTitle:@"▶ Играть" frame:CGRectMake(20, ctrlY, ctrlW, ctrlH)
+                                     color:[UIColor colorWithWhite:1.0 alpha:0.18] text:[UIColor whiteColor]];
+    [self.playButton addTarget:self action:@selector(onTogglePlay) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:self.playButton];
+
+    UIButton *back = [self buttonWithTitle:@"−3 с" frame:CGRectMake(32 + ctrlW, ctrlY, ctrlW, ctrlH)
+                                    color:[UIColor colorWithWhite:1.0 alpha:0.14] text:[UIColor whiteColor]];
+    [back addTarget:self action:@selector(onSeekBack) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:back];
+
+    UIButton *fwd = [self buttonWithTitle:@"+3 с" frame:CGRectMake(44 + ctrlW * 2, ctrlY, ctrlW, ctrlH)
+                                   color:[UIColor colorWithWhite:1.0 alpha:0.14] text:[UIColor whiteColor]];
+    [fwd addTarget:self action:@selector(onSeekForward) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:fwd];
+
     CGFloat bottomH = 210.0;
-    self.scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 150, w, h - 150 - bottomH)];
+    self.scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 202, w, h - 202 - bottomH)];
     self.scroll.showsVerticalScrollIndicator = YES;
     [self.view addSubview:self.scroll];
 
@@ -6891,6 +6974,7 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
         int m = (int)(pos / 60.0);
         double s = pos - m * 60.0;
         self2.timeLabel.text = [NSString stringWithFormat:@"%d:%05.2f", m, s];
+        [self2 updatePlayButton];
     }];
 }
 
