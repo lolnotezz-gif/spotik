@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.25-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112123
+#define ANTICENSOR_VERSION_STRING @"v5.6.26-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112124
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -4175,7 +4175,7 @@ static void seekSpotifyPlayback(double targetSeconds, double duration) {
                 lbl.alpha = 1.0f;
                 lbl.transform = CGAffineTransformIdentity;
             } else {
-                lbl.textColor = [UIColor colorWithWhite:1.0 alpha:0.42f];
+                lbl.textColor = [UIColor blackColor];
                 lbl.alpha = 1.0f;
                 lbl.transform = CGAffineTransformIdentity;
             }
@@ -4846,7 +4846,7 @@ static void updateNowPlayingLyricsCard(UIView *win, double currentTime, NSString
         NSString *line = g_currentKaraokeItems[k].text;
         if (!line || line.length == 0) continue;
 
-        UIColor *color = (k == activeIdx) ? [UIColor whiteColor] : [UIColor colorWithWhite:1.0 alpha:0.42f];
+        UIColor *color = (k == activeIdx) ? [UIColor whiteColor] : [UIColor blackColor];
         NSDictionary *attrs = @{
             NSFontAttributeName: getSpotifyBoldFont(19.0),
             NSForegroundColorAttributeName: color,
@@ -5063,7 +5063,10 @@ static void checkAndSyncLyricsOnScreen(void) {
     if (isnan(duration) || duration <= 10.0) duration = 180.0;
     g_currentTrackDuration = duration;
 
-    NSString *trackKey = currentActiveSpotifyTrackURI ?: (currentActiveSpotifyTrackTitle ?: @"");
+    NSString *trackKey = [NSString stringWithFormat:@"%@|%@|%@",
+                          currentActiveSpotifyTrackURI ?: @"",
+                          currentActiveSpotifyTrackTitle ?: @"",
+                          currentActiveSpotifyTrackArtist ?: @""];
 
     // Подгружаем текст песни для текущего трека (если еще не загружен)
     if (!g_currentKaraokeItems || ![trackKey isEqualToString:g_currentKaraokeTrackKey]) {
@@ -5191,7 +5194,7 @@ static void checkAndSyncLyricsOnScreen(void) {
                     lbl.numberOfLines = 0;
                     lbl.lineBreakMode = NSLineBreakByWordWrapping;
                     lbl.font = getSpotifyBoldFont(24.0);
-                    lbl.textColor = [UIColor colorWithWhite:1.0 alpha:0.42f];
+                    lbl.textColor = [UIColor blackColor];
                     lbl.alpha = 1.0f;
                     lbl.transform = CGAffineTransformIdentity;
                     lbl.text = it.text;
@@ -5260,7 +5263,7 @@ static void checkAndSyncLyricsOnScreen(void) {
                             lbl.alpha = 1.0f;
                             lbl.transform = CGAffineTransformIdentity;
                         } else {
-                            lbl.textColor = [UIColor colorWithWhite:1.0 alpha:0.42f];
+                            lbl.textColor = [UIColor blackColor];
                             lbl.alpha = 1.0f;
                             lbl.transform = CGAffineTransformIdentity;
                         }
@@ -6644,7 +6647,24 @@ static NSArray<NSString *> *splitLyricsIntoLines(NSString *text) {
     tv.layer.cornerRadius = 12.0;
     tv.text = self.initialText ?: @"";
     tv.tag = 991;
+    tv.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
+    tv.alwaysBounceVertical = YES;
     [self.view addSubview:tv];
+
+    // тап по пустому месту скрывает клавиатуру
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(dismissKeyboard)];
+    tap.cancelsTouchesInView = NO;
+    [self.view addGestureRecognizer:tap];
+
+    UIButton *hideKb = [UIButton buttonWithType:UIButtonTypeSystem];
+    hideKb.frame = CGRectMake(w - 120, 38, 104, 34);
+    hideKb.backgroundColor = [UIColor colorWithWhite:1.0 alpha:0.14];
+    hideKb.layer.cornerRadius = 10.0;
+    [hideKb setTitle:@"▼ Готово" forState:UIControlStateNormal];
+    [hideKb setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
+    hideKb.titleLabel.font = [UIFont boldSystemFontOfSize:14];
+    [hideKb addTarget:self action:@selector(dismissKeyboard) forControlEvents:UIControlEventTouchUpInside];
+    [self.view addSubview:hideKb];
 
     UIButton *paste = [UIButton buttonWithType:UIButtonTypeSystem];
     paste.frame = CGRectMake(16, h - 118, w - 32, 44);
@@ -6674,6 +6694,10 @@ static NSArray<NSString *> *splitLyricsIntoLines(NSString *text) {
     [cancel setTitleColor:[UIColor whiteColor] forState:UIControlStateNormal];
     [cancel addTarget:self action:@selector(onCancel) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:cancel];
+}
+
+- (void)dismissKeyboard {
+    [self.view endEditing:YES];
 }
 
 - (void)onPaste:(UIButton *)b {
@@ -6810,6 +6834,9 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
         lbl.userInteractionEnabled = YES;
         UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onLineTap:)];
         [lbl addGestureRecognizer:tap];
+        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(onLineLongPress:)];
+        lp.minimumPressDuration = 0.45;
+        [lbl addGestureRecognizer:lp];
     }
     self.scroll.contentSize = CGSizeMake(w, y + 20);
 
@@ -6875,6 +6902,103 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
 
 - (void)dealloc {
     [self.timer invalidate];
+}
+
+- (void)onLineLongPress:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    NSInteger i = g.view.tag;
+    if (i < 0 || i >= (NSInteger)self.lines.count) return;
+    self.idx = i;
+    [self refreshHighlight];
+
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"Строка %ld", (long)(i + 1)]
+                                                                   message:self.lines[i]
+                                                            preferredStyle:UIAlertControllerStyleActionSheet];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"✂️ Разбить на две строки" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull a) {
+        [self splitCurrentLine];
+    }]];
+    if (i > 0) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"⇧ Слить с предыдущей" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull a) {
+            [self mergeCurrentWithPrevious];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+    if (sheet.popoverPresentationController) {
+        sheet.popoverPresentationController.sourceView = g.view;
+        sheet.popoverPresentationController.sourceRect = g.view.bounds;
+    }
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)rebuildLabels {
+    for (UILabel *l in self.labels) [l removeFromSuperview];
+    [self.labels removeAllObjects];
+
+    CGFloat w = self.view.bounds.size.width;
+    CGFloat y = 10.0;
+    for (NSUInteger i = 0; i < self.lines.count; i++) {
+        UILabel *lbl = [[UILabel alloc] init];
+        lbl.numberOfLines = 0;
+        lbl.font = [UIFont boldSystemFontOfSize:20];
+        lbl.text = self.lines[i];
+        lbl.tag = i;
+        lbl.userInteractionEnabled = YES;
+        CGSize maxS = CGSizeMake(w - 48, CGFLOAT_MAX);
+        CGRect b = [lbl.text boundingRectWithSize:maxS
+                                          options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                                       attributes:@{NSFontAttributeName: lbl.font}
+                                          context:nil];
+        CGFloat lh = MAX(26.0, ceil(b.size.height));
+        lbl.frame = CGRectMake(24, y, w - 48, lh);
+        UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onLineTap:)];
+        [lbl addGestureRecognizer:tap];
+        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(onLineLongPress:)];
+        lp.minimumPressDuration = 0.45;
+        [lbl addGestureRecognizer:lp];
+        [self.scroll addSubview:lbl];
+        [self.labels addObject:lbl];
+        y += lh + 14.0;
+    }
+    self.scroll.contentSize = CGSizeMake(w, y + 20);
+    if (self.idx >= (NSInteger)self.lines.count) self.idx = (NSInteger)self.lines.count - 1;
+    if (self.idx < 0) self.idx = 0;
+    [self refreshHighlight];
+}
+
+- (void)splitCurrentLine {
+    NSInteger i = self.idx;
+    if (i < 0 || i >= (NSInteger)self.lines.count) return;
+    NSString *line = self.lines[i];
+    NSArray *words = [line componentsSeparatedByString:@" "];
+    if (words.count < 2) return;
+    NSInteger half = (NSInteger)ceil(words.count / 2.0);
+    NSString *first = [[words subarrayWithRange:NSMakeRange(0, half)] componentsJoinedByString:@" "];
+    NSString *second = [[words subarrayWithRange:NSMakeRange(half, words.count - half)] componentsJoinedByString:@" "];
+
+    NSMutableArray *lines = [self.lines mutableCopy];
+    NSMutableArray *times = [self.times mutableCopy];
+    [lines replaceObjectAtIndex:i withObject:first];
+    [times replaceObjectAtIndex:i withObject:@(-1.0)];
+    [lines insertObject:second atIndex:i + 1];
+    [times insertObject:@(-1.0) atIndex:i + 1];
+    self.lines = lines;
+    self.times = times;
+    [self rebuildLabels];
+}
+
+- (void)mergeCurrentWithPrevious {
+    NSInteger i = self.idx;
+    if (i <= 0 || i >= (NSInteger)self.lines.count) return;
+    NSString *merged = [NSString stringWithFormat:@"%@ %@", self.lines[i - 1], self.lines[i]];
+    NSMutableArray *lines = [self.lines mutableCopy];
+    NSMutableArray *times = [self.times mutableCopy];
+    [lines replaceObjectAtIndex:i - 1 withObject:merged];
+    [lines removeObjectAtIndex:i];
+    [times removeObjectAtIndex:i];
+    self.lines = lines;
+    self.times = times;
+    self.idx = i - 1;
+    [self rebuildLabels];
 }
 
 - (void)refreshHighlight {
