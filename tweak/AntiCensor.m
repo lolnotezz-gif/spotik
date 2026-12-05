@@ -6661,7 +6661,6 @@ static NSArray<NSString *> *splitLyricsIntoLines(NSString *text) {
     CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height;
 
     UILabel *head = [[UILabel alloc] initWithFrame:CGRectMake(20, 44, w - 40, 24)];
-    self.headLabel = head;
     head.text = self.header ?: @"Текст песни";
     head.textColor = [UIColor whiteColor];
     head.font = [UIFont boldSystemFontOfSize:18];
@@ -6823,6 +6822,7 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
     CGFloat h = self.view.bounds.size.height;
 
     UILabel *head = [[UILabel alloc] initWithFrame:CGRectMake(20, 40, w - 40, 26)];
+    self.headLabel = head;
     head.text = @"🎚 Синхронизация текста";
     head.textColor = [UIColor whiteColor];
     head.font = [UIFont boldSystemFontOfSize:19];
