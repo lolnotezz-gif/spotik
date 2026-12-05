@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.29-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112127
+#define ANTICENSOR_VERSION_STRING @"v5.6.30-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112128
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -4840,8 +4840,8 @@ static void updateNowPlayingLyricsCard(UIView *win, double currentTime, NSString
     NSInteger startIdx = (activeIdx >= 0) ? activeIdx : 0;
     NSMutableAttributedString *attrStr = [[NSMutableAttributedString alloc] init];
     NSMutableParagraphStyle *paraStyle = [[NSMutableParagraphStyle alloc] init];
-    paraStyle.lineSpacing = 3.0;
-    paraStyle.paragraphSpacing = 14.0;
+    paraStyle.lineSpacing = 2.0;
+    paraStyle.paragraphSpacing = 10.0;
 
     for (NSInteger k = startIdx; k < (NSInteger)g_currentKaraokeItems.count && k < startIdx + 4; k++) {
         NSString *line = g_currentKaraokeItems[k].text;
@@ -4906,6 +4906,8 @@ static void updateNowPlayingLyricsCard(UIView *win, double currentTime, NSString
                     if (cardW < 100.0) cardW = [UIScreen mainScreen].bounds.size.width - 32.0;
                     CGFloat cardH = card.bounds.size.height;
                     if (cardH < 100.0) cardH = 240.0;
+                    // Spotify начинает текст сразу под заголовком «Текст»
+                    if (topY > 62.0) topY = 62.0;
                     CGFloat w = cardW - (padX * 2.0);
                     CGFloat h = cardH - topY - 12.0;
                     if (h < 60.0) h = 160.0;
@@ -6659,6 +6661,7 @@ static NSArray<NSString *> *splitLyricsIntoLines(NSString *text) {
     CGFloat w = self.view.bounds.size.width, h = self.view.bounds.size.height;
 
     UILabel *head = [[UILabel alloc] initWithFrame:CGRectMake(20, 44, w - 40, 24)];
+    self.headLabel = head;
     head.text = self.header ?: @"Текст песни";
     head.textColor = [UIColor whiteColor];
     head.font = [UIFont boldSystemFontOfSize:18];
@@ -6769,6 +6772,11 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
 @property (nonatomic, strong) UILabel *timeLabel;
 @property (nonatomic, strong) UILabel *hintLabel;
 @property (nonatomic, strong) UIButton *playButton;
+@property (nonatomic, strong) UIButton *backButton;
+@property (nonatomic, strong) UIButton *fwdButton;
+@property (nonatomic, strong) UILabel *headLabel;
+@property (nonatomic, strong) UILabel *subLabel;
+@property (nonatomic, strong) UIView *ctrlBg;
 @property (nonatomic, strong) UIScrollView *scroll;
 @property (nonatomic, strong) NSMutableArray<UILabel *> *labels;
 @property (nonatomic, strong) NSTimer *timer;
@@ -6821,7 +6829,8 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
     [self.view addSubview:head];
 
     UILabel *sub = [[UILabel alloc] initWithFrame:CGRectMake(20, 68, w - 40, 20)];
-    sub.text = self.disp ?: @"";
+    self.subLabel = sub;
+    sub.text = [NSString stringWithFormat:@"%@  •  %@", self.disp ?: @"", ANTICENSOR_VERSION_STRING];
     sub.textColor = [UIColor colorWithWhite:1.0 alpha:0.6];
     sub.font = [UIFont systemFontOfSize:13];
     [self.view addSubview:sub];
@@ -6840,6 +6849,7 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
 
     // непрозрачная подложка под кнопками: текст списка не просвечивает
     UIView *ctrlBg = [[UIView alloc] initWithFrame:CGRectMake(0, 196, w, 66)];
+    self.ctrlBg = ctrlBg;
     ctrlBg.backgroundColor = [UIColor colorWithRed:0.09 green:0.09 blue:0.09 alpha:1.0];
     [self.view addSubview:ctrlBg];
 
@@ -6856,11 +6866,13 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
                                     color:[UIColor colorWithWhite:1.0 alpha:0.14] text:[UIColor whiteColor]];
     [back addTarget:self action:@selector(onSeekBack) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:back];
+    self.backButton = back;
 
     UIButton *fwd = [self buttonWithTitle:@"+3 с" frame:CGRectMake(44 + ctrlW * 2, ctrlY, ctrlW, ctrlH)
                                    color:[UIColor colorWithWhite:1.0 alpha:0.14] text:[UIColor whiteColor]];
     [fwd addTarget:self action:@selector(onSeekForward) forControlEvents:UIControlEventTouchUpInside];
     [self.view addSubview:fwd];
+    self.fwdButton = fwd;
 
     CGFloat bottomH = 210.0;
     self.scroll = [[UIScrollView alloc] initWithFrame:CGRectMake(0, 262, w, h - 262 - bottomH)];
@@ -6873,6 +6885,7 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
         if ([v isKindOfClass:[UIButton class]] && v != self.playButton) [self.view bringSubviewToFront:v];
     }
 
+    [self layoutEditorFrames];
     self.labels = [NSMutableArray array];
     CGFloat y = 10.0;
     for (NSUInteger i = 0; i < self.lines.count; i++) {
@@ -6989,6 +7002,56 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
         sheet.popoverPresentationController.sourceRect = g.view.bounds;
     }
     [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)layoutEditorFrames {
+    CGFloat w = self.view.bounds.size.width;
+    CGFloat h = self.view.bounds.size.height;
+    if (w < 50.0 || h < 200.0) return;
+
+    self.headLabel.frame = CGRectMake(20, 44, w - 40, 26);
+    self.subLabel.frame = CGRectMake(20, 72, w - 40, 18);
+    self.timeLabel.frame = CGRectMake(20, 94, w - 40, 34);
+    self.hintLabel.frame = CGRectMake(20, 126, w - 40, 20);
+
+    // подложка + кнопки
+    self.ctrlBg.frame = CGRectMake(0, 156, w, 64);
+    CGFloat ctrlW = (w - 64.0) / 3.0;
+    self.playButton.frame = CGRectMake(20, 166, ctrlW, 44);
+    self.backButton.frame = CGRectMake(32 + ctrlW, 166, ctrlW, 44);
+    self.fwdButton.frame = CGRectMake(44 + ctrlW * 2, 166, ctrlW, 44);
+
+    // список строго ниже кнопок
+    CGFloat listTop = 236.0;
+    CGFloat bottomH = 210.0;
+    CGFloat listH = h - listTop - bottomH;
+    if (listH < 120.0) listH = 120.0;
+    self.scroll.frame = CGRectMake(0, listTop, w, listH);
+    self.scroll.clipsToBounds = YES;
+
+    CGFloat y = 8.0;
+    for (UILabel *lbl in self.labels) {
+        CGSize maxS = CGSizeMake(w - 48, CGFLOAT_MAX);
+        CGRect b = [lbl.text boundingRectWithSize:maxS
+                                          options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingUsesFontLeading
+                                       attributes:@{NSFontAttributeName: lbl.font}
+                                          context:nil];
+        CGFloat lh = MAX(26.0, ceil(b.size.height));
+        lbl.frame = CGRectMake(24, y, w - 48, lh);
+        y += lh + 12.0;
+    }
+    self.scroll.contentSize = CGSizeMake(w, y + 12.0);
+
+    // кнопки поверх списка
+    [self.view bringSubviewToFront:self.ctrlBg];
+    [self.view bringSubviewToFront:self.playButton];
+    [self.view bringSubviewToFront:self.backButton];
+    [self.view bringSubviewToFront:self.fwdButton];
+}
+
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    [self layoutEditorFrames];
 }
 
 - (void)rebuildLabels {
