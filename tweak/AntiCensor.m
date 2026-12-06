@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.31-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112129
+#define ANTICENSOR_VERSION_STRING @"v5.6.32-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112130
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -5799,11 +5799,13 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
                 // Если разница во времени больше 0.8 сек — ЭТО ТАП ПО ТЕКСТУ В СПОТИФАЕ ИЛИ ПЕРЕМОТКА!
                 // spuriousZero оставлен только как защита от дикого «0» глубоко в треке;
                 // порог снижен, чтобы тап по ранним строкам текста не игнорировался.
-                BOOL spuriousZero = (position < 0.5 && ourTime > 30.0);
+                // Spotify периодически отдаёт 0/мусорную позицию (стол/буферизация/реконнект).
+                // Такие «сбросы» нельзя принимать за тап по тексту, иначе трек прыгает в начало.
+                BOOL spuriousZero = (position < 2.0 && ourTime > 5.0);
                 // ГЛАВНЫЙ ФИКС ЗАДЕРЖКИ ПЕРЕМОТКИ: позиция, пришедшая из Spotify уже после
                 // нашей собственной перемотки (устаревшая/откатывающая), игнорируется.
                 BOOL positionTrusted = isElapsedPositionTrusted(position);
-                if (positionTrusted && !spuriousZero && fabs(position - ourTime) > 0.8) {
+                if (positionTrusted && !spuriousZero && fabs(position - ourTime) > 1.2) {
                     NSLog(@"[AntiCensor] >>> SPOTIFY LYRICS TAP DETECTED: %.2f -> %.2f. Seeking custom player! <<<", ourTime, position);
                     protectManualSeekTarget(position);
                     safeSeekPlayerToTime(position);
@@ -5831,7 +5833,16 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
 
     NSString *trackKey = currentActiveSpotifyTrackURI ?: currentActiveSpotifyTrackTitle;
 
-    BOOL isSameTrackAndUrl = [trackKey isEqualToString:currentPlayingKey] && [repUrl isEqualToString:currentPlayingUrl];
+    BOOL isSameTrack = [trackKey isEqualToString:currentPlayingKey];
+    BOOL isSameTrackAndUrl = isSameTrack && [repUrl isEqualToString:currentPlayingUrl];
+
+    // Ссылка на замену может «обновиться» (подписанный URL, другой вариант трека).
+    // Это НЕ повод перезапускать трек с нуля — просто запоминаем новый URL.
+    if (isSameTrack && !isSameTrackAndUrl && ourAudioPlayer) {
+        NSLog(@"[AntiCensor] same track, url rotated (%@ -> %@) — keeping position", currentPlayingUrl, repUrl);
+        currentPlayingUrl = repUrl;
+        isSameTrackAndUrl = YES;
+    }
 
     if (isSameTrackAndUrl) {
         if (ourAudioPlayer != nil) {
@@ -5876,6 +5887,13 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
         }
         currentPlayingKey = trackKey;
         currentPlayingUrl = repUrl;
+        updateNowPlayingCenter();
+        return;
+    }
+
+    // Если играет ТА ЖЕ замена (метаданные мигнули/обновились) — не перезапускаем с нуля.
+    if (ourAudioPlayer && [repUrl isEqualToString:currentPlayingUrl]) {
+        currentPlayingKey = trackKey;
         updateNowPlayingCenter();
         return;
     }
