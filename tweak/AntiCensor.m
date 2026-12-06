@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.30-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112128
+#define ANTICENSOR_VERSION_STRING @"v5.6.31-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112129
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -2310,6 +2310,8 @@ static NSString *g_activeInjectedLyricsTrackKey = nil;
 static double lastKnownSpotifyPosition = 0.0;
 static NSTimeInterval lastSpotifyPositionTimestamp = 0.0;
 static BOOL isSpotifyCurrentlyPlaying = NO;
+// когда Spotify впервые показал rate=0 (борьба с ложными паузами)
+static NSTimeInterval g_rateZeroSince = 0;
 static NSTimeInterval g_lastForegroundOrScreenTransitionTimestamp = 0;
 
 // --- Защита ручной перемотки (тап по тексту / скраббер) ---
@@ -2599,7 +2601,8 @@ static void safeSeekPlayerToTime(double targetSeconds) {
                 if (!ourAudioPlayer) return;
                 ourAudioPlayer.volume = 1.0f;
                 g_retryAttempt = 0;
-                if (isSpotifyCurrentlyPlaying) {
+                // если паузы не было явно — играем (раньше здесь можно было «залипнуть» на паузе)
+                if (isSpotifyCurrentlyPlaying || g_rateZeroSince == 0) {
                     [ourAudioPlayer play];
                 } else {
                     [ourAudioPlayer pause];
@@ -5576,6 +5579,7 @@ static void playStreamUrl(NSURL *streamUrl, NSString *trackKey, double initialPo
 }
 
 static void startReplacementAudio(NSString *trackKey, NSString *scUrl, double initialPosition) {
+    g_rateZeroSince = 0;
     if (!scUrl || scUrl.length == 0) return;
 
     // КРИТИЧЕСКИЙ ФИКС: Если мы УЖЕ загружаем или играем этот трек — НИКОГДА не перезапускать его!
@@ -5831,11 +5835,20 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
 
     if (isSameTrackAndUrl) {
         if (ourAudioPlayer != nil) {
+            if (hasRate && isPlaying) g_rateZeroSince = 0;
             if (hasRate && !isPlaying) {
-                // Пользователь явно нажал ПАУЗУ
-                isSpotifyCurrentlyPlaying = NO;
-                if (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
-                    [ourAudioPlayer pause];
+                // Одиночный кадр rate=0 — это буферизация, наш seek или реклама, а НЕ пауза.
+                // Ставим на паузу только если Spotify держит ноль дольше 1.5 секунды.
+                if (g_rateZeroSince == 0) {
+                    g_rateZeroSince = [NSDate timeIntervalSinceReferenceDate];
+                    NSLog(@"[AntiCensor] rate=0 spotted, waiting before pausing");
+                }
+                NSTimeInterval stuckFor = [NSDate timeIntervalSinceReferenceDate] - g_rateZeroSince;
+                if (stuckFor > 2.0) {
+                    isSpotifyCurrentlyPlaying = NO;
+                    if (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
+                        [ourAudioPlayer pause];
+                    }
                 }
             } else if (hasRate && isPlaying) {
                 // Пользователь нажал PLAY
@@ -5854,6 +5867,7 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
         return;
     }
 
+    g_rateZeroSince = 0;
     // ВЫБРАН ДРУГОЙ ТРЕК (или начальная загрузка при старте Spotify):
     // Если трек не воспроизводится (кнопка Play выключена / приложение только открылось):
     if (!isSpotifyCurrentlyPlaying) {
