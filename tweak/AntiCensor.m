@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.32-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112130
+#define ANTICENSOR_VERSION_STRING @"v5.6.33-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112131
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -5697,6 +5697,12 @@ static void retryReplacementPlayback(void) {
 }
 
 static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSString *trackURI, double position, BOOL isPlaying, BOOL hasElapsed, BOOL hasRate) {
+    if (hasRate && isPlaying) {
+        if (!isSpotifyCurrentlyPlaying) NSLog(@"[AntiCensor] Spotify is playing (rate>0) — resuming");
+        isSpotifyCurrentlyPlaying = YES;
+        g_rateZeroSince = 0;
+    }
+
     BOOL didTrackChange = NO;
     if (title && title.length > 0) {
         if (![title isEqualToString:currentActiveSpotifyTrackTitle]) {
@@ -5795,7 +5801,9 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
             NSTimeInterval sinceFg = [NSDate timeIntervalSinceReferenceDate] - g_lastForegroundOrScreenTransitionTimestamp;
             BOOL justReturnedFromBg = (sinceFg >= 0.0 && sinceFg < 2.0);
 
-            if (!isStartupNoise && !didTrackChange && !justReturnedFromBg) {
+            BOOL ourPlayerRunning = (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying)
+                                    || (ourAudioPlayer.rate > 0.01f);
+            if (!isStartupNoise && !didTrackChange && !justReturnedFromBg && ourPlayerRunning && isSpotifyCurrentlyPlaying) {
                 // Если разница во времени больше 0.8 сек — ЭТО ТАП ПО ТЕКСТУ В СПОТИФАЕ ИЛИ ПЕРЕМОТКА!
                 // spuriousZero оставлен только как защита от дикого «0» глубоко в треке;
                 // порог снижен, чтобы тап по ранним строкам текста не игнорировался.
@@ -5898,11 +5906,16 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
         return;
     }
 
-    // Spotify реально воспроизводит звук: стартуем замену с самого начала (0.0)!
+    // Spotify реально воспроизводит звук: стартуем замену С ТЕКУЩЕЙ ПОЗИЦИИ Spotify,
+    // иначе наш плеер начинает с 0 и следующий тик перематывает его вперёд.
+    double startPos = (hasElapsed && position > 1.5 && position < 36000.0) ? position : 0.0;
+    NSLog(@"[AntiCensor] starting replacement at %.1fs", startPos);
     isMutingSpotify = YES;
     applyMuteStateToAllUnits();
     isSpotifyCurrentlyPlaying = YES;
-    startReplacementAudio(trackKey, repUrl, 0.0);
+    lastKnownSpotifyPosition = startPos;
+    lastSpotifyPositionTimestamp = [NSDate timeIntervalSinceReferenceDate];
+    startReplacementAudio(trackKey, repUrl, startPos);
     return;
 
     // Если трек уже играет — уважаем ручную паузу/воспроизведение пользователя
