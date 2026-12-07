@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.35-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112133
+#define ANTICENSOR_VERSION_STRING @"v5.6.36-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112134
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -2314,6 +2314,9 @@ static BOOL isSpotifyCurrentlyPlaying = NO;
 static BOOL g_userPausedExplicitly = NO;
 // реальная позиция Spotify из Now Playing (не перезаписывается нашим плеером)
 static double g_realSpotifyElapsed = 0.0;
+// предыдущая «сырая» позиция Spotify — чтобы ловить только резкие перемотки
+static double g_lastRawSpotifyPos = -1.0;
+static int g_rawStableTicks = 0;
 // когда Spotify впервые показал rate=0 (борьба с ложными паузами)
 static NSTimeInterval g_rateZeroSince = 0;
 static NSTimeInterval g_lastForegroundOrScreenTransitionTimestamp = 0;
@@ -5820,6 +5823,30 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
 
     if (hasElapsed) {
         if (position >= 0.0) g_realSpotifyElapsed = position;
+
+        // ВНЕШНЯЯ ПЕРЕМОТКА (тап по строке в нативном тексте Spotify / его ползунок).
+        // Срабатывает ТОЛЬКО после нескольких стабильных тиков и только на резкий скачок,
+        // поэтому «догоняющего» цикла и откатов быть не может.
+        if (position >= 0.0) {
+            if (g_lastRawSpotifyPos >= 0.0) {
+                double delta = position - g_lastRawSpotifyPos;
+                if (fabs(delta) > 2.5) {
+                    if (position > 2.0 && g_rawStableTicks >= 2 && ourAudioPlayer && ourAudioPlayer.currentItem && !g_isPlayerSeeking) {
+                        NSLog(@"[AntiCensor] external seek %.1fs -> %.1fs, following", g_lastRawSpotifyPos, position);
+                        protectManualSeekTarget(position);
+                        safeSeekPlayerToTime(position);
+                        if (isSpotifyCurrentlyPlaying && ourAudioPlayer.timeControlStatus != AVPlayerTimeControlStatusPlaying) {
+                            [ourAudioPlayer play];
+                        }
+                        checkAndSyncLyricsOnScreen();
+                    }
+                    g_rawStableTicks = 0;
+                } else {
+                    g_rawStableTicks++;
+                }
+            }
+            g_lastRawSpotifyPos = position;
+        }
         if (!ourAudioPlayer) {
             lastKnownSpotifyPosition = position;
             lastSpotifyPositionTimestamp = [NSDate timeIntervalSinceReferenceDate];
@@ -5849,9 +5876,8 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
         }
     }
 
-    if (hasRate) {
-        isSpotifyCurrentlyPlaying = isPlaying;
-    }
+    // ВАЖНО: не переключаем состояние по одиночному rate=0 — это буферизация.
+    // «Играет» выставляется выше по rate>0, пауза — по устойчивому нулю.
 
     NSString *repUrl = getOverrideForTrack(currentActiveSpotifyTrackURI, currentActiveSpotifyTrackTitle, currentActiveSpotifyTrackArtist);
 
