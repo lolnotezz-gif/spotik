@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.37-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112135
+#define ANTICENSOR_VERSION_STRING @"v5.6.38-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112136
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -6295,7 +6295,10 @@ static void showManageAllTracksDialog(void) {
     NSString *effectiveTitle = self.targetTitle ?: self.displayTrack;
     NSString *effectiveArtist = self.targetArtist ?: @"";
 
-    if (effectiveUri && [effectiveUri hasPrefix:@"spotify:track:"] && effectiveUri.length > 15) {
+    // Сохраняем под ЛЮБЫМ uri (spotify:track:, spotify:local:, прямой URL) —
+    // раньше ключ писался только для spotify:track:, и замены локальных/SC-треков
+    // «слетали» после перезапуска, потому что поиск шёл по uri, которого в базе не было.
+    if (effectiveUri && effectiveUri.length > 5) {
         saveOverride(effectiveUri, storedUrl);
     }
     if (self.displayTrack.length > 1) {
@@ -7521,6 +7524,49 @@ static void showAntiCensorMainOptionsDialog(NSString *targetURI, NSString *targe
         [sheet addAction:syncLyricsAction];
         [sheet addAction:lyricsAction];
         [sheet addAction:cloudSyncAction];
+
+        // 4.1 Адрес моста (если облачный сервер недоступен — можно указать свой)
+        UIAlertAction *serverAction = [UIAlertAction actionWithTitle:@"🌐 Адрес моста (сервер)"
+                                                               style:UIAlertActionStyleDefault
+                                                             handler:^(UIAlertAction * _Nonnull a) {
+            UIViewController *top = getTopViewController();
+            if (!top) return;
+            NSString *current = getServerURL();
+            UIAlertController *alert = [UIAlertController alertControllerWithTitle:@"Адрес моста"
+                                                                           message:@"Например https://my-bridge.example.com. Пусто — вернуть стандартный."
+                                                                    preferredStyle:UIAlertControllerStyleAlert];
+            [alert addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+                tf.text = current;
+                tf.placeholder = @"https://...";
+                tf.autocapitalizationType = UITextAutocapitalizationTypeNone;
+                tf.autocorrectionType = UITextAutocorrectionTypeNo;
+                tf.keyboardType = UIKeyboardTypeURL;
+            }];
+            [alert addAction:[UIAlertAction actionWithTitle:@"Сохранить" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull x) {
+                NSString *val = alert.textFields.firstObject.text ?: @"";
+                val = [val stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                [[NSUserDefaults standardUserDefaults] setObject:val forKey:DEFAULTS_SERVER_KEY];
+                [[NSUserDefaults standardUserDefaults] synchronize];
+                showAntiCensorToast(val.length > 0 ? [NSString stringWithFormat:@"Мост: %@", val] : @"Мост: стандартный");
+            }]];
+            [alert addAction:[UIAlertAction actionWithTitle:@"Проверить" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull x) {
+                NSString *base = getServerURL();
+                NSURL *u = [NSURL URLWithString:[base stringByAppendingString:@"/health"]];
+                [[[NSURLSession sharedSession] dataTaskWithURL:u completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
+                    NSInteger code = [resp isKindOfClass:[NSHTTPURLResponse class]] ? ((NSHTTPURLResponse *)resp).statusCode : 0;
+                    dispatch_async(dispatch_get_main_queue(), ^{
+                        if (!err && code == 200) {
+                            showAntiCensorToast(@"✅ Мост отвечает");
+                        } else {
+                            showAntiCensorToast([NSString stringWithFormat:@"❌ Мост недоступен (код %ld)", (long)code]);
+                        }
+                    });
+                }] resume];
+            }]];
+            [alert addAction:[UIAlertAction actionWithTitle:@"Отмена" style:UIAlertActionStyleCancel handler:nil]];
+            [top presentViewController:alert animated:YES completion:nil];
+        }];
+        [sheet addAction:serverAction];
         if (removeOverrideAction) [sheet addAction:removeOverrideAction];
         if (removeLyricsAction) [sheet addAction:removeLyricsAction];
         [sheet addAction:manageAction];
