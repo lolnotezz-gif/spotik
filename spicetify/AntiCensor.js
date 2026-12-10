@@ -1225,9 +1225,32 @@
     return false;
   }
 
+  let lastSpotifyProg = -1;
+
   function syncSpotifyToOurAudio() {
     if (!isAntiCensorPlaying || !ourAudio) return;
     const now = Date.now();
+
+    // 3) Spotify не должен звучать вместе с заменой.
+    // Тап по строке текста в Spotify «будит» его плеер — сразу глушим обратно.
+    try {
+      if (ourAudio && !ourAudio.paused && Spicetify.Player?.isPlaying?.()) {
+        pauseAllSpotifyPlayback();
+      }
+    } catch (_) {}
+
+    // 4) Внешняя перемотка (тап по строке текста) -> двигаем нашу замену.
+    // Только ВПЕРЁД: откат назад — это почти всегда ложный «ноль» Spotify.
+    try {
+      const prog = Spicetify.Player?.getProgress ? (Spicetify.Player.getProgress() / 1000) : -1;
+      if (prog >= 0 && lastSpotifyProg >= 0 && ourAudio) {
+        if (prog - lastSpotifyProg > 2.5 && prog > (ourAudio.currentTime || 0) + 2.5) {
+          console.log("[AntiCensor PC] external seek ->", prog.toFixed(1));
+          ourAudio.currentTime = prog;
+        }
+      }
+      lastSpotifyProg = prog;
+    } catch (_) {}
 
     // Громкость НЕ зеркалим из Spotify: раньше этот цикл каждые 350мс перезаписывал
     // значение ползунка старым, из-за чего громкость «не регулировалась».
@@ -1315,6 +1338,10 @@
   }
 
   function ensurePlayerBarElements() {
+    // Как на мобилке: интерфейс Spotify не трогаем вообще.
+    // Свой player bar (обложка/название/сердечко/скраббер) больше не рисуем.
+    return;
+
     const { bar, left, center } = getNowPlayingBarContainers();
     if (!bar) return;
 
