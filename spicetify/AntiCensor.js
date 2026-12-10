@@ -98,126 +98,19 @@
     const style = document.createElement("style");
     style.id = "anticensor-css";
     style.textContent = `
-      /* 1. COMPLETELY UN-GREY AND ENABLE ALL TRACKLIST ROWS IN MAIN VIEW (NEVER SIDEBAR!) */
-      main .xwwlUJUZLpjPnZByq04Y.uWhqNrxEmH2qfzeRF1d2 .bP3x1wllVQ1e_m3Zso8t>*,
-      main .xwwlUJUZLpjPnZByq04Y.uWhqNrxEmH2qfzeRF1d2 .VESw5vtnhlL6UMqsWdUi>*,
-      main .xwwlUJUZLpjPnZByq04Y.uWhqNrxEmH2qfzeRF1d2 .kuBr0neXe5GgP1fzG1G_>*,
-      main .xwwlUJUZLpjPnZByq04Y.uWhqNrxEmH2qfzeRF1d2 .OpUv9X6_j1GIyZLFemUL>*,
+      /* Родной дизайн Spotify не трогаем. Единственное, что делаем — «оживляем»
+         недоступные/затемнённые строки, чтобы по ним можно было кликать. */
+      main [data-testid="track-list"] div[role="row"][aria-disabled="true"],
+      main [data-testid="track-list"] div[role="row"][aria-disabled="true"] * ,
       main .xwwlUJUZLpjPnZByq04Y.uWhqNrxEmH2qfzeRF1d2,
-      main .xwwlUJUZLpjPnZByq04Y.uWhqNrxEmH2qfzeRF1d2 *,
-      main .xwwlUJUZLpjPnZByq04Y,
-      main .xwwlUJUZLpjPnZByq04Y *,
-      main [data-testid="track-list"] div[role="row"],
-      main [data-testid="track-list"] div[role="row"] *,
-      main .main-trackList-trackList div[role="row"],
-      main .main-trackList-trackList div[role="row"] *,
-      main [data-testid="track-list"] [aria-disabled="true"],
-      main [data-testid="track-list"] [aria-disabled="true"] * {
+      main .xwwlUJUZLpjPnZByq04Y.uWhqNrxEmH2qfzeRF1d2 * {
         opacity: 1 !important;
-      }
-
-      main .xwwlUJUZLpjPnZByq04Y,
-      main [data-testid="track-list"] div[role="row"],
-      main .main-trackList-trackList div[role="row"] {
+        pointer-events: auto !important;
         cursor: pointer !important;
+      }
+      main [data-testid="track-list"] div[role="row"] {
         pointer-events: auto !important;
-      }
-
-      /* 2. NON-ACTIVE TRACK TITLES: Bright clean white (#ffffff) */
-      main .xwwlUJUZLpjPnZByq04Y:not(.anticensor-active) .WefHxIjXRkivXjQbBdqC,
-      main .xwwlUJUZLpjPnZByq04Y:not(.anticensor-active) [data-encore-id="text"],
-      main .xwwlUJUZLpjPnZByq04Y:not(.anticensor-active) .standalone-ellipsis-one-line,
-      main .xwwlUJUZLpjPnZByq04Y:not(.anticensor-active) div[dir="auto"],
-      main .xwwlUJUZLpjPnZByq04Y:not(.anticensor-active) a[data-testid="internal-track-link"],
-      main [data-testid="track-list"] div[role="row"]:not(.anticensor-active) .WefHxIjXRkivXjQbBdqC,
-      main [data-testid="track-list"] div[role="row"]:not(.anticensor-active) [data-encore-id="text"],
-      main [data-testid="track-list"] div[role="row"]:not(.anticensor-active) .standalone-ellipsis-one-line,
-      main [data-testid="track-list"] div[role="row"]:not(.anticensor-active) div[dir="auto"] {
-        color: #ffffff !important;
-        opacity: 1 !important;
-      }
-
-      /* 3. ARTIST / SUBTITLES: Standard Spotify gray (#b3b3b3) */
-      main .xwwlUJUZLpjPnZByq04Y .whxt7rw253OMte8aB8Je,
-      main .xwwlUJUZLpjPnZByq04Y .whxt7rw253OMte8aB8Je a,
-      main .xwwlUJUZLpjPnZByq04Y [data-encore-id="textSecondary"],
-      main [data-testid="track-list"] div[role="row"] .whxt7rw253OMte8aB8Je,
-      main [data-testid="track-list"] div[role="row"] .whxt7rw253OMte8aB8Je a,
-      main [data-testid="track-list"] div[role="row"] [data-encore-id="textSecondary"],
-      main [data-testid="track-list"] div[role="row"] a[href*="/artist/"] {
-        color: #b3b3b3 !important;
-        opacity: 1 !important;
-      }
-
-      /* 4. TRACK NUMBERS & DURATION: #b3b3b3 by default */
-      main .xwwlUJUZLpjPnZByq04Y:not(.anticensor-active) .Aa8Q1IvIum3HH4nBBx9U,
-      main [data-testid="track-list"] div[role="row"]:not(.anticensor-active) .Aa8Q1IvIum3HH4nBBx9U,
-      main [data-testid="track-list"] div[role="row"]:not(.anticensor-active) [class*="number"],
-      main [data-testid="track-list"] [aria-colindex="3"],
-      main [data-testid="track-list"] [aria-colindex="4"],
-      main [data-testid="track-list"] [class*="duration"] {
-        color: #b3b3b3 !important;
-        opacity: 1 !important;
-      }
-
-      /* 5. HOVER EFFECTS ON ROW */
-      main .xwwlUJUZLpjPnZByq04Y:hover,
-      main [data-testid="track-list"] div[role="row"]:hover {
-        background-color: hsla(0, 0%, 100%, 0.1) !important;
-      }
-      main .xwwlUJUZLpjPnZByq04Y:hover .whxt7rw253OMte8aB8Je a,
-      main [data-testid="track-list"] div[role="row"]:hover .whxt7rw253OMte8aB8Je a {
-        color: #ffffff !important;
-      }
-      main .xwwlUJUZLpjPnZByq04Y:hover .l9kmLysnmcseyWh8xf0E,
-      main [data-testid="track-list"] div[role="row"]:hover .l9kmLysnmcseyWh8xf0E {
-        opacity: 1 !important;
-        pointer-events: auto !important;
-        position: absolute !important;
-        display: flex !important;
-      }
-      main .xwwlUJUZLpjPnZByq04Y:hover .Aa8Q1IvIum3HH4nBBx9U,
-      main [data-testid="track-list"] div[role="row"]:hover .Aa8Q1IvIum3HH4nBBx9U {
-        display: none !important;
-      }
-
-      /* 6. ONLY CURRENTLY PLAYING/ACTIVE TRACK IS SPOTIFY GREEN (#1ed760) */
-      main .xwwlUJUZLpjPnZByq04Y.anticensor-active .WefHxIjXRkivXjQbBdqC,
-      main .xwwlUJUZLpjPnZByq04Y.anticensor-active [data-encore-id="text"],
-      main .xwwlUJUZLpjPnZByq04Y.anticensor-active .standalone-ellipsis-one-line,
-      main .xwwlUJUZLpjPnZByq04Y.anticensor-active div[dir="auto"],
-      main .xwwlUJUZLpjPnZByq04Y.anticensor-active a[data-testid="internal-track-link"],
-      main .xwwlUJUZLpjPnZByq04Y.anticensor-active .Aa8Q1IvIum3HH4nBBx9U,
-      main [data-testid="track-list"] div[role="row"].anticensor-active .WefHxIjXRkivXjQbBdqC,
-      main [data-testid="track-list"] div[role="row"].anticensor-active [data-encore-id="text"],
-      main [data-testid="track-list"] div[role="row"].anticensor-active .standalone-ellipsis-one-line,
-      main [data-testid="track-list"] div[role="row"].anticensor-active div[dir="auto"],
-      main [data-testid="track-list"] div[role="row"].anticensor-active .Aa8Q1IvIum3HH4nBBx9U {
-        color: #1ed760 !important;
-        opacity: 1 !important;
-      }
-
-      /* 7. SCRUBBER BAR HOVER EFFECTS */
-      #anticensor-progress-bg:hover #anticensor-progress-fill,
-      #anticensor-progress-bg.dragging #anticensor-progress-fill {
-        background-color: #1ed760 !important;
-      }
-      #anticensor-progress-bg:hover #anticensor-progress-thumb,
-      #anticensor-progress-bg.dragging #anticensor-progress-thumb {
-        display: block !important;
-      }
-
-      /* 8. FIX WINDOWS WINDOW CONTROLS (MINIMIZE, MAXIMIZE, CLOSE) */
-      /* Do not let body-drag-top overlap the top-right 140px window buttons! */
-      .spotify__container--is-desktop:not(.fullscreen) .body-drag-top,
-      .body-drag-top {
-        right: 140px !important;
-        width: calc(100% - 140px) !important;
-      }
-      .jZZUhUAqjBxjeJnb4GIK,
-      .jZZUhUAqjBxjeJnb4GIK * {
-        -webkit-app-region: no-drag !important;
-        pointer-events: auto !important;
+        cursor: pointer !important;
       }
     `;
     (document.head || document.documentElement).appendChild(style);
@@ -261,16 +154,12 @@
         if (!r.classList.contains("anticensor-active")) {
           r.classList.add("anticensor-active");
         }
-        if (!r.classList.contains("Q_VN_DjnfmJnnbShT4rU")) {
-          r.classList.add("Q_VN_DjnfmJnnbShT4rU");
-        }
+        // класс «играющей строки» Spotify ставит сам — не дублируем
       } else {
         if (r.classList.contains("anticensor-active")) {
           r.classList.remove("anticensor-active");
         }
-        if (r.classList.contains("Q_VN_DjnfmJnnbShT4rU")) {
-          r.classList.remove("Q_VN_DjnfmJnnbShT4rU");
-        }
+
       }
     }
   }
