@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.39-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112137
+#define ANTICENSOR_VERSION_STRING @"v5.6.40-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112138
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -40,8 +40,10 @@ static NSString *currentSoundCloudClientID(void) {
     if (g_scClientIdRuntime.length >= 20) return g_scClientIdRuntime;
     NSUserDefaults *d = [NSUserDefaults standardUserDefaults];
     NSString *cid = [d stringForKey:SC_CID_DEFAULTS_KEY];
-    double ts = [d doubleForKey:SC_CID_TS_KEY];
-    if (cid.length >= 20 && ts > 0 && ([NSDate timeIntervalSinceReferenceDate] - ts) < 3600.0) {
+    // Возраст НЕ проверяем: soundcloud.com периодически блокируется, и в этот момент
+    // соскоблить новый ключ нельзя. Старый рабочий ключ лучше протухшей константы.
+    // Обновляем его в фоне, а при 401 — принудительно.
+    if (cid.length >= 20) {
         g_scClientIdRuntime = cid;
         return cid;
     }
