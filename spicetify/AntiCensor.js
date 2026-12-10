@@ -1237,10 +1237,24 @@
     return (parts[0] === "spotify" && parts[1] === "track" && parts[2]) ? parts[2] : clean;
   }
 
+  // флаг: Spotify стоит на паузе потому, что мы включили замену
+  let spotifyPausedByUs = false;
+
   function pauseAllSpotifyPlayback() {
+    spotifyPausedByUs = true;
     try { Spicetify.Player?.pause(); } catch (_) {}
     try { Spicetify.Platform?.PlayerAPI?.pause(); } catch (_) {}
     try { Spicetify.PlaybackControl?.pause(); } catch (_) {}
+  }
+
+  // Возвращаем Spotify к жизни, когда замена закончилась/переключили трек.
+  function resumeSpotifyIfWePausedIt() {
+    if (!spotifyPausedByUs) return;
+    spotifyPausedByUs = false;
+    console.log("[AntiCensor PC] restore Spotify playback");
+    try { Spicetify.Player?.play?.(); } catch (_) {}
+    try { Spicetify.Platform?.PlayerAPI?.play?.(); } catch (_) {}
+    try { Spicetify.PlaybackControl?.play?.(); } catch (_) {}
   }
 
   // --- PLAYER STATE ---
@@ -1374,6 +1388,8 @@
     cleanTracklistRows();
     hideCustomPlayerUI();
     updatePlayPauseButtonIcons(false);
+    // Раньше Spotify оставался на паузе, и следующие треки «не играли».
+    resumeSpotifyIfWePausedIt();
   }
 
   function playNextAlbumTrack() {
@@ -1752,9 +1768,20 @@
     });
 
     audio.addEventListener("ended", () => {
-      if (sessionId === activeSessionId) {
+      if (sessionId !== activeSessionId) return;
+      // Встроенный альбом листается своим списком
+      if (currentPlayingTrackIndex >= 0) {
         playNextAlbumTrack();
+        return;
       }
+      // SC/локальная замена: переключаем НАСТОЯЩУЮ очередь Spotify,
+      // иначе после замены ничего не играет («отдельный мир»).
+      console.log("[AntiCensor PC] replacement ended -> next Spotify track");
+      try { Spicetify.Player?.next?.(); } catch (_) {}
+      try { Spicetify.Platform?.PlayerAPI?.next?.(); } catch (_) {}
+      setTimeout(() => {
+        if (sessionId === activeSessionId) stopReplacement();
+      }, 500);
     });
 
     audio.addEventListener("play", () => {
@@ -1927,6 +1954,28 @@
     }
   }
 
+  // --- NOW PLAYING -> локальный мост (для Discord RPC) ---
+  function pushNowPlayingToBridge() {
+    try {
+      const item = Spicetify.Player?.data?.item;
+      if (!item) return;
+      const payload = {
+        title: item.name || "",
+        artist: (item.artists || []).map(a => a.name).join(", "),
+        cover: (item.images && item.images[0] && item.images[0].url) || "",
+        url: item.uri || "",
+        playing: !!(Spicetify.Player?.isPlaying && Spicetify.Player.isPlaying()),
+        position: (Spicetify.Player?.getProgress ? Spicetify.Player.getProgress() : 0) / 1000,
+        duration: ((item.duration && item.duration.milliseconds) || 0) / 1000,
+      };
+      fetch(`${LOCAL_BRIDGE_URL}/api/np`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(payload),
+      }).catch(() => {});
+    } catch (_) {}
+  }
+
   async function init() {
     installImageFallback();
     await waitReady();
@@ -1937,6 +1986,9 @@
 
     syncBidirectionalWithCloud(false, 1);
     setInterval(() => syncBidirectionalWithCloud(false, 1), 20000);
+
+    pushNowPlayingToBridge();
+    setInterval(pushNowPlayingToBridge, 5000);
 
     setupContextMenu();
     setupTopbarButton();
