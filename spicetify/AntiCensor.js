@@ -1259,13 +1259,9 @@
     // 2) позиция Spotify -> наша (чтобы текст/караоке двигались).
     // Редко и только при реальном расхождении: частые seek'и на паузе заставляли
     // Spotify заново буферизовать трек.
-    if (now - lastLyricsSync > 2000) {
-      lastLyricsSync = now;
-      const ours = Math.floor((ourAudio.currentTime || 0) * 1000);
-      let theirs = -1;
-      try { theirs = Spicetify.Player?.getProgress ? Spicetify.Player.getProgress() : -1; } catch (_) {}
-      if (ours > 0 && (theirs < 0 || Math.abs(theirs - ours) > 1500)) spotifySeek(ours);
-    }
+    // Spotify больше не двигаем: любые seek'и на паузе заставляли его дёргаться
+    // («откатывает на 2 секунды»). Позиция Spotify нужна только для тапа по тексту
+    // (обрабатывается выше, только вперёд).
   }
 
   setInterval(syncSpotifyToOurAudio, 350);
@@ -1924,11 +1920,31 @@
     });
 
     Spicetify.Player.addEventListener("onplaypause", () => {
-      try {
-        if (Spicetify.Player?.isPlaying && Spicetify.Player.isPlaying()) {
-          checkAndHandleCurrentSpotifyTrack();
+      let spotifyPlaying = false;
+      try { spotifyPlaying = !!(Spicetify.Player?.isPlaying && Spicetify.Player.isPlaying()); } catch (_) {}
+
+      if (!ourAudio) {
+        if (spotifyPlaying) checkAndHandleCurrentSpotifyTrack();
+        return;
+      }
+
+      if (!spotifyPlaying) {
+        // Это МЫ только что поставили Spotify на паузу — наш звук не трогаем.
+        if (spotifyPausedByUs) return;
+        // Пользователь сам поставил паузу в Spotify -> пауза и у замены.
+        if (!ourAudio.paused) {
+          ourAudio.pause();
+          console.log("[AntiCensor PC] pause mirrored from Spotify");
         }
-      } catch (_) {}
+        isAntiCensorPlaying = false;
+        return;
+      }
+
+      // Spotify «разбудили» (тап по тексту, кнопка в плеере): играть должна замена.
+      if (ourAudio.paused) {
+        ourAudio.play().catch(() => {});
+      }
+      pauseAllSpotifyPlayback();
     });
 
     // Volume slider input
@@ -1944,7 +1960,11 @@
 
     // Play/Pause button in bottom bar
     document.addEventListener("click", (evt) => {
-      const playPauseBtn = evt.target && evt.target.closest && evt.target.closest('[data-testid="control-button-playpause"], .player-controls__buttons button:nth-child(3)');
+      const playPauseBtn = evt.target && evt.target.closest && evt.target.closest(
+        '[data-testid="control-button-playpause"], [data-testid="play-pause-button"], ' +
+        'button[aria-label*="Пауза"], button[aria-label*="Pause"], button[aria-label*="Воспроизвести"], ' +
+        'button[aria-label*="Play"], .player-controls__buttons button:nth-child(3)'
+      );
       if (playPauseBtn && ourAudio) {
         evt.preventDefault();
         evt.stopPropagation();
