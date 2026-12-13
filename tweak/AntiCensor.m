@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.40-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112138
+#define ANTICENSOR_VERSION_STRING @"v5.6.41-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112139
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -2564,6 +2564,10 @@ static void findSpotifyNowPlayingTrackInfo(NSString **outTitle, NSString **outAr
 static BOOL g_isPlayerSeeking = NO;
 static double g_pendingSeekTarget = -1.0;
 static BOOL g_isUpdatingNowPlaying = NO;
+// последний rate, который прислал ИМЕННО Spotify (для честной паузы)
+static double g_lastSpotifyRate = 1.0;
+static NSTimeInterval g_lastSpotifyRateTs = 0;
+static NSTimeInterval g_spotifyRateZeroSince = 0;
 
 static void updateNowPlayingCenter(void);
 static void safeSeekPlayerToTime(double targetSeconds);
@@ -5380,7 +5384,25 @@ static void cleanupRogueBanners(void);
 static void presentAlbumNowPlayingScreen(int trackIdx);
 
 
+// Честная пауза: Spotify прислал rate=0 и держит его >0.8с — ставим на паузу и нашу замену.
+// (Раньше мы реагировали только на этот же сигнал, но без защиты от дребезга,
+//  а после 5.6.31 появился сторож, который всё ломал. Сторожа больше нет.)
+static void enforceSpotifyPauseState(void) {
+    if (!ourAudioPlayer || !isSpotifyCurrentlyPlaying) return;
+    NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
+    if (g_lastSpotifyRate > 0.01) { g_spotifyRateZeroSince = 0; return; }
+    if (g_spotifyRateZeroSince == 0) g_spotifyRateZeroSince = now;
+    if (now - g_spotifyRateZeroSince < 0.8) return;
+    if (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
+        NSLog(@"[AntiCensor] Spotify paused -> pausing replacement");
+        isSpotifyCurrentlyPlaying = NO;
+        [ourAudioPlayer pause];
+        updateNowPlayingCenter();
+    }
+}
+
 static void onPeriodicSyncCheck(NSTimer *timer) {
+    enforceSpotifyPauseState();
     // 0. Инжектим кнопку в боковое меню профиля только при его открытии
     checkAndInjectProfileDrawerButton();
 
@@ -5853,11 +5875,13 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
                 // Если разница во времени больше 0.8 сек — ЭТО ТАП ПО ТЕКСТУ В СПОТИФАЕ ИЛИ ПЕРЕМОТКА!
                 // spuriousZero оставлен только как защита от дикого «0» глубоко в треке;
                 // порог снижен, чтобы тап по ранним строкам текста не игнорировался.
-                BOOL spuriousZero = (position < 0.5 && ourTime > 30.0);
+                // Откаты назад запрещены: именно они «перематывали на 2 секунды».
+                // Назад двигаем только по явному тапу пользователя (отдельные хуки).
+                BOOL spuriousZero = (position < 2.0 && ourTime > 5.0);
                 // ГЛАВНЫЙ ФИКС ЗАДЕРЖКИ ПЕРЕМОТКИ: позиция, пришедшая из Spotify уже после
                 // нашей собственной перемотки (устаревшая/откатывающая), игнорируется.
                 BOOL positionTrusted = isElapsedPositionTrusted(position);
-                if (positionTrusted && !spuriousZero && fabs(position - ourTime) > 0.8) {
+                if (positionTrusted && !spuriousZero && (position - ourTime) > 1.2) {
                     NSLog(@"[AntiCensor] >>> SPOTIFY LYRICS TAP DETECTED: %.2f -> %.2f. Seeking custom player! <<<", ourTime, position);
                     protectManualSeekTarget(position);
                     safeSeekPlayerToTime(position);
@@ -5987,6 +6011,13 @@ static void custom_setNowPlayingInfo(id target, SEL _cmd, NSDictionary *info) {
         } else if ([kLower isEqualToString:@"playbackrate"] || ([kLower containsString:@"rate"] && ![kLower containsString:@"default"])) {
             isPlaying = ([info[k] floatValue] > 0.01f);
             hasRate = YES;
+            g_lastSpotifyRate = isPlaying ? 1.0 : 0.0;
+            g_lastSpotifyRateTs = [NSDate timeIntervalSinceReferenceDate];
+            if (isPlaying) {
+                g_spotifyRateZeroSince = 0;
+            } else if (g_spotifyRateZeroSince == 0) {
+                g_spotifyRateZeroSince = g_lastSpotifyRateTs;
+            }
         }
     }
 
