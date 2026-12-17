@@ -292,6 +292,44 @@
         await new Promise(r => setTimeout(r, 2500));
         return syncBidirectionalWithCloud(showNotificationOnResult, attempt + 1);
       }
+
+      // Облака нет (Render лежит) — синхронизируемся с локальным мостом.
+      // Именно так телефон в той же Wi-Fi обменивается заменами с ПК.
+      try {
+        const localOnly2 = getLocalOverridesOnly();
+        const pushable2 = {};
+        for (const [k, v] of Object.entries(localOnly2)) {
+          if (typeof k === "string" && k.trim().length >= 2 && typeof v === "string" && v.trim().length > 0 && !v.trim().startsWith("local://")) {
+            pushable2[k.trim()] = v.trim();
+          }
+        }
+        const res2 = await fetchWithTimeout(`${LOCAL_BRIDGE_URL}/api/sync`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json", "Cache-Control": "no-cache" },
+          body: JSON.stringify({ overrides: pushable2, deleted_overrides: [...getDeletedKeys()], client: "pc" })
+        }, 15000);
+        if (res2.ok) {
+          const d2 = await res2.json();
+          if (d2 && d2.overrides && typeof d2.overrides === "object") {
+            applyCloudTombstones(d2.deleted_overrides);
+            cloudOverrides = d2.overrides;
+            const gone2 = getDeletedKeys();
+            for (const k of Object.keys(cloudOverrides)) {
+              if (gone2.has(normalizeKey(k))) delete cloudOverrides[k];
+            }
+            cloudConnected = true;
+            lastSyncTimestamp = Date.now();
+            console.log("[AntiCensor PC] sync via local bridge OK:", Object.keys(cloudOverrides).length);
+            if (showNotificationOnResult && Spicetify.showNotification) {
+              Spicetify.showNotification(`AntiCensor: синхронизировано через локальный мост (${Object.keys(cloudOverrides).length})`);
+            }
+            return { ok: true, count: Object.keys(cloudOverrides).length, pushed: Object.keys(pushable2).length };
+          }
+        }
+      } catch (localErr) {
+        console.warn("[AntiCensor PC] local bridge sync failed:", localErr);
+      }
+
       cloudConnected = false;
       if (showNotificationOnResult && Spicetify.showNotification) {
         Spicetify.showNotification("⚠️ AntiCensor: Ошибка подключения к облаку, попробуй ещё раз", true);
