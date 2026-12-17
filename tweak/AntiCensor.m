@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.41-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112139
+#define ANTICENSOR_VERSION_STRING @"v5.6.42-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112140
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -7639,6 +7639,13 @@ static void showAntiCensorMainOptionsDialog(NSString *targetURI, NSString *targe
                 showAntiCensorToast(val.length > 0 ? [NSString stringWithFormat:@"Мост: %@", val] : @"Мост: стандартный");
             }]];
             [alert addAction:[UIAlertAction actionWithTitle:@"Проверить" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull x) {
+                // Проверяем именно то, что вписано в поле (а не старое сохранённое значение)
+                NSString *entered = alert.textFields.firstObject.text ?: @"";
+                entered = [entered stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+                if (entered.length > 0) {
+                    [[NSUserDefaults standardUserDefaults] setObject:entered forKey:DEFAULTS_SERVER_KEY];
+                    [[NSUserDefaults standardUserDefaults] synchronize];
+                }
                 NSString *base = getServerURL();
                 NSURL *u = [NSURL URLWithString:[base stringByAppendingString:@"/health"]];
                 [[[NSURLSession sharedSession] dataTaskWithURL:u completionHandler:^(NSData *data, NSURLResponse *resp, NSError *err) {
