@@ -5,27 +5,21 @@ TOKEN = "9229103805:AAGg97RS7iF9qfkypwjxYUTHyt883ZZpTvM"
 CHAT_ID = -1004210923223
 API_BASE = f"https://api.telegram.org/bot{TOKEN}"
 
-SUMMARY_TEXT = """🌐 <b>AntiCensor v5.6.42-OTA: ПРОВЕРКА АДРЕСА МОСТА ПОЧИНЕНА</b> ⚡️
+SUMMARY_TEXT = """▶️ <b>AntiCensor v5.6.43-OTA: ЗАМЕНА НЕ ВСТАЁТ ЧЕРЕЗ СЕКУНДУ ПОСЛЕ PLAY</b> ⚡️
 
 ══════════════════════════════
-🐞 <b>ПОЧЕМУ БЫЛО 503:</b>
-• Кнопка «Проверить» проверяла СТАРЫЙ сохранённый адрес (Render), а не тот, что ты вписал в поле.
-• Render отвечает 503 — поэтому и показывало «мост недоступен».
+🐞 <b>ЧТО БЫЛО:</b>
+• Ты открыл заменённый SC-трек и нажал Play, пока сам Spotify стоял на паузе.
+• Spotify при этом отдаёт rate=0, и код принимал это за «пользователь нажал паузу» → через ~0.8–1 сек ставил замену на паузу.
 
 ══════════════════════════════
 ✅ <b>ЧТО СДЕЛАНО:</b>
-• «Проверить» теперь проверяет и сохраняет именно введённый адрес.
-• Введи http://192.168.1.121:8989 → «Проверить» → должно быть «✅ Мост отвечает».
+• Пауза теперь засчитывается только если в этой сессии Spotify сначала реально играл (видели rate > 0).
+• Если Spotify был на паузе при старте замены — rate=0 больше не считается паузой.
+• Ручная пауза (после того как заиграло) работает как раньше.
 
 ══════════════════════════════
-⚠️ <b>ЕСЛИ ПОСЛЕ ЭТОГО ТАЙМАУТ (код 0 / нет ответа):</b>
-• Разреши Spotify доступ к локальной сети: Настройки → Конфиденциальность → Локальная сеть → Spotify = ВКЛ.
-• Разреши порт 8989 в брандмауэре Windows (PowerShell от админа):
-  New-NetFirewallRule -DisplayName "AntiCensor Bridge" -Direction Inbound -Protocol TCP -LocalPort 8989 -Action Allow -Profile Private
-• Телефон и ПК должны быть в одной Wi-Fi.
-
-══════════════════════════════
-📦 <b>Файл AntiCensor.dylib (v5.6.42-OTA, Build 2026112140) прикреплён ниже!</b>
+📦 <b>Файл AntiCensor.dylib (v5.6.43-OTA, Build 2026112141) прикреплён ниже!</b>
 
 Установка: Sideloadly → Advanced Options → Inject dylib → этот файл → Start."""
 
@@ -46,7 +40,7 @@ def send_report(dylib_path):
             files = {"document": ("AntiCensor.dylib", f, "application/octet-stream")}
             data = {
                 "chat_id": CHAT_ID,
-                "caption": "🚀 <b>AntiCensor.dylib (v5.6.42-OTA, Build 2026112140)</b>\nСтабильный звук + оффлайн-кэш после первого прослушивания",
+                "caption": "🚀 <b>AntiCensor.dylib (v5.6.43-OTA, Build 2026112141)</b>\nСтабильный звук + оффлайн-кэш после первого прослушивания",
                 "parse_mode": "HTML"
             }
             r_doc = requests.post(f"{API_BASE}/sendDocument", data=data, files=files)
