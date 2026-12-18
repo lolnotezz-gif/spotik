@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.42-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112140
+#define ANTICENSOR_VERSION_STRING @"v5.6.43-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112141
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -2568,6 +2568,7 @@ static BOOL g_isUpdatingNowPlaying = NO;
 static double g_lastSpotifyRate = 1.0;
 static NSTimeInterval g_lastSpotifyRateTs = 0;
 static NSTimeInterval g_spotifyRateZeroSince = 0;
+static BOOL g_spotifyRatePositiveSeen = NO;
 
 static void updateNowPlayingCenter(void);
 static void safeSeekPlayerToTime(double targetSeconds);
@@ -5389,6 +5390,9 @@ static void presentAlbumNowPlayingScreen(int trackIdx);
 //  а после 5.6.31 появился сторож, который всё ломал. Сторожа больше нет.)
 static void enforceSpotifyPauseState(void) {
     if (!ourAudioPlayer || !isSpotifyCurrentlyPlaying) return;
+    // Пользователь мог включить замену, пока Spotify стоял на паузе (кнопка Play в плеере).
+    // В этом случае rate=0 у Spotify — норма, а не «пользователь нажал паузу».
+    if (!g_spotifyRatePositiveSeen) return;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     if (g_lastSpotifyRate > 0.01) { g_spotifyRateZeroSince = 0; return; }
     if (g_spotifyRateZeroSince == 0) g_spotifyRateZeroSince = now;
@@ -5913,7 +5917,7 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
 
     if (isSameTrackAndUrl) {
         if (ourAudioPlayer != nil) {
-            if (hasRate && !isPlaying) {
+            if (hasRate && !isPlaying && g_spotifyRatePositiveSeen) {
                 // Пользователь явно нажал ПАУЗУ
                 isSpotifyCurrentlyPlaying = NO;
                 if (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
@@ -6014,6 +6018,7 @@ static void custom_setNowPlayingInfo(id target, SEL _cmd, NSDictionary *info) {
             g_lastSpotifyRate = isPlaying ? 1.0 : 0.0;
             g_lastSpotifyRateTs = [NSDate timeIntervalSinceReferenceDate];
             if (isPlaying) {
+                g_spotifyRatePositiveSeen = YES;
                 g_spotifyRateZeroSince = 0;
             } else if (g_spotifyRateZeroSince == 0) {
                 g_spotifyRateZeroSince = g_lastSpotifyRateTs;
