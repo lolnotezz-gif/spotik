@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.53-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112151
+#define ANTICENSOR_VERSION_STRING @"v5.6.54-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112152
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -2375,6 +2375,8 @@ static BOOL isSpotifyCurrentlyPlaying = NO;
 static BOOL g_userPausedReplacement = NO;
 // прошлое значение playbackRate от Spotify (для детекта перехода 0->1 = «пользователь нажал Play»)
 static BOOL g_lastSpotifyRatePlaying = NO;
+// время последнего тапа по UIControl в нижней части экрана (кнопка Play/Pause в приложении)
+static NSTimeInterval g_lastBottomTapTimestamp = 0.0;
 static NSTimeInterval g_lastForegroundOrScreenTransitionTimestamp = 0;
 
 // --- Защита ручной перемотки (тап по тексту / скраббер) ---
@@ -2807,6 +2809,7 @@ static void fadeInPlayer(AVPlayer *playerToFade, NSTimeInterval duration) {
 }
 
 static void stopReplacementAudio(void) {
+    ACLog(@"STOP replacement (key=%@)", currentPlayingKey ?: @"?");
     isReplacementLoading = NO;
     currentPlayingKey = nil;
     currentPlayingUrl = nil;
@@ -5563,7 +5566,7 @@ static void onPeriodicSyncCheck(NSTimer *timer) {
         ourAudioPlayer.volume = 1.0f;
     }
 
-    if (ourAudioPlayer && !isReplacementLoading && ourAudioPlayer.timeControlStatus != AVPlayerTimeControlStatusPlaying && isSpotifyCurrentlyPlaying && !g_isPlayerSeeking) {
+    if (ourAudioPlayer && !isReplacementLoading && !g_userPausedReplacement && ourAudioPlayer.timeControlStatus != AVPlayerTimeControlStatusPlaying && isSpotifyCurrentlyPlaying && !g_isPlayerSeeking) {
         [ourAudioPlayer play];
     }
 
@@ -5727,6 +5730,7 @@ static void playStreamUrl(NSURL *streamUrl, NSString *trackKey, double initialPo
 }
 
 static void startReplacementAudio(NSString *trackKey, NSString *scUrl, double initialPosition) {
+    ACLog(@"START replacement key=%@ url=%@", trackKey ?: @"?", scUrl ?: @"?");
     if (!scUrl || scUrl.length == 0) return;
 
     // КРИТИЧЕСКИЙ ФИКС: Если мы УЖЕ загружаем или играем этот трек — НИКОГДА не перезапускать его!
@@ -5859,6 +5863,7 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
     BOOL didTrackChange = NO;
     if (title && title.length > 0) {
         if (![title isEqualToString:currentActiveSpotifyTrackTitle]) {
+            ACLog(@"TRACK CHANGE '%@' -> '%@' uri=%@ artist=%@", currentActiveSpotifyTrackTitle ?: @"?", title, trackURI ?: @"?", artist ?: @"?");
             didTrackChange = YES;
             currentActiveSpotifyTrackTitle = title;
             currentActiveSpotifyTrackArtist = artist ?: @"";
@@ -5989,8 +5994,16 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
         } else {
             // rate=0: для недоступного в регионе трека elapsed=0 — это НЕ пауза.
             // Настоящая пауза — когда у Spotify есть реальная позиция (>1с).
+            NSTimeInterval sinceTap = [NSDate timeIntervalSinceReferenceDate] - g_lastBottomTapTimestamp;
+            BOOL recentBottomTap = (sinceTap >= 0.0 && sinceTap < 1.0);
             if (hasElapsed && position > 1.0) {
                 g_userPausedReplacement = NO;
+                isSpotifyCurrentlyPlaying = NO;
+            } else if (recentBottomTap) {
+                // Пользователь только что нажал кнопку в плеере, а Spotify ушёл в rate=0 —
+                // это его пауза (даже если позиция ещё <1с).
+                ACLog(@"PAUSE by recent player tap (pos=%.2f)", position);
+                g_userPausedReplacement = YES;
                 isSpotifyCurrentlyPlaying = NO;
             }
         }
@@ -6001,6 +6014,7 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
 
     // СТРОГАЯ ИЗОЛЯЦИЯ: Если у трека нет замены — НЕМЕДЛЕННО размьючиваем Spotify и выключаем плеер!
     if (!repUrl || repUrl.length == 0) {
+        ACLog(@"NO OVERRIDE title='%@' uri=%@ -> stopReplacementAudio", currentActiveSpotifyTrackTitle ?: @"?", currentActiveSpotifyTrackURI ?: @"?");
         if (ourAudioPlayer || isMutingSpotify || currentPlayingKey) {
             stopReplacementAudio();
         }
@@ -6014,16 +6028,23 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
     if (isSameTrackAndUrl) {
         if (ourAudioPlayer != nil) {
             if (hasRate && isPlaying) {
-                // Пользователь нажал PLAY
-                ACLog(@"branch PLAY rate=1");
-                isSpotifyCurrentlyPlaying = YES;
-                if (!g_userPausedReplacement && ourAudioPlayer.timeControlStatus != AVPlayerTimeControlStatusPlaying && !g_isPlayerSeeking) {
-                    [ourAudioPlayer play];
+                // rate=1 от Spotify. Если пользователь сам поставил паузу — не возобновляем.
+                ACLog(@"branch PLAY rate=1 userPaused=%d", g_userPausedReplacement ? 1 : 0);
+                if (!g_userPausedReplacement) {
+                    isSpotifyCurrentlyPlaying = YES;
+                    if (ourAudioPlayer.timeControlStatus != AVPlayerTimeControlStatusPlaying && !g_isPlayerSeeking) {
+                        [ourAudioPlayer play];
+                    }
                 }
             } else if (hasRate && !isPlaying && hasElapsed && position > 1.0) {
                 // Настоящая пауза Spotify (есть позиция)
                 ACLog(@"branch PAUSE rate=0 pos=%.1f", position);
                 isSpotifyCurrentlyPlaying = NO;
+                if (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
+                    [ourAudioPlayer pause];
+                }
+            } else if (hasRate && !isPlaying && g_userPausedReplacement) {
+                // Пользователь нажал паузу: держим наш плеер на паузе
                 if (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
                     [ourAudioPlayer pause];
                 }
@@ -6124,7 +6145,7 @@ static void custom_setNowPlayingInfo(id target, SEL _cmd, NSDictionary *info) {
         g_lastSpotifyElapsed = pos;
     }
 
-    ACLog(@"NP title=%@ rate=%d(has=%d) pos=%.1f playing=%d", title ?: @"?", isPlaying ? 1 : 0, hasRate ? 1 : 0, pos, isSpotifyCurrentlyPlaying ? 1 : 0);
+    ACLog(@"NP title=%@ uri=%@ rate=%d(has=%d) pos=%.1f playing=%d pausedByUser=%d", title ?: @"?", trackURI ?: @"?", isPlaying ? 1 : 0, hasRate ? 1 : 0, pos, isSpotifyCurrentlyPlaying ? 1 : 0, g_userPausedReplacement ? 1 : 0);
     handleTrackPlaybackUpdate(title, artist, trackURI, pos, isPlaying, hasElapsed, hasRate);
     // Держим Now Playing в синхроне с НАШИМ плеером (иначе Dynamic Island шлёт неверные позиции)
     if (ourAudioPlayer) updateNowPlayingCenter();
@@ -8665,6 +8686,10 @@ static void custom_UIControl_sendActionsForControlEvents(UIControl *self, SEL _c
                 CGRect r = [self convertRect:self.bounds toView:win];
                 bottomArea = ((r.origin.y + r.size.height * 0.5) > (win.bounds.size.height - 420.0));
             }
+            if (bottomArea) {
+                g_lastBottomTapTimestamp = [NSDate timeIntervalSinceReferenceDate];
+                ACLog(@"tap %@ label='%@' ident='%@'", NSStringFromClass([self class]), label, ident);
+            }
             BOOL saysPause = ([label isEqualToString:@"pause"] || [label isEqualToString:@"пауза"] ||
                               [label isEqualToString:@"pause playback"] || [label isEqualToString:@"приостановить"] ||
                               [ident containsString:@"playpause"] || [ident containsString:@"play-pause"] ||
@@ -8672,16 +8697,11 @@ static void custom_UIControl_sendActionsForControlEvents(UIControl *self, SEL _c
             BOOL saysPlay = ([label isEqualToString:@"play"] || [label isEqualToString:@"воспроизвести"] ||
                              [label isEqualToString:@"воспроизведение"] || [label isEqualToString:@"play playback"]);
             if (bottomArea && saysPause) {
-                NSLog(@"[AntiCensor] in-app PAUSE button tapped (%@)", combined);
-                [ourAudioPlayer pause];
-                isSpotifyCurrentlyPlaying = NO;
-                updateNowPlayingCenter();
-            } else if (saysPlay && ourAudioPlayer.timeControlStatus != AVPlayerTimeControlStatusPlaying) {
-                NSLog(@"[AntiCensor] in-app PLAY button tapped (%@)", combined);
-                [[AVAudioSession sharedInstance] setActive:YES error:nil];
-                [ourAudioPlayer play];
-                isSpotifyCurrentlyPlaying = YES;
-                updateNowPlayingCenter();
+                ACLog(@"in-app PAUSE button tapped (%@)", combined);
+                userPausedReplacement();
+            } else if (saysPlay && (g_userPausedReplacement || ourAudioPlayer.timeControlStatus != AVPlayerTimeControlStatusPlaying)) {
+                ACLog(@"in-app PLAY button tapped (%@)", combined);
+                userResumedReplacement();
             }
         }
     }
