@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.47-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112145
+#define ANTICENSOR_VERSION_STRING @"v5.6.48-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112146
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -5554,7 +5554,8 @@ static void playStreamUrl(NSURL *streamUrl, NSString *trackKey, double initialPo
         // Компромисс: на слабой сети AVPlayer ДОЛЖЕН ждать минимальный буфер,
         // иначе он стартует за секунду, проигрывает 4-6 с и встаёт намертво
         // (именно это и происходило). На быстрой сети ждать не нужно.
-        ourAudioPlayer.automaticallyWaitsToMinimizeStalling = (g_lastNetworkLatencyMs > 400.0);
+        // ВСЕГДА ждём минимальный буфер: отключение давало «стартует, играет 1 сек и встаёт».
+        ourAudioPlayer.automaticallyWaitsToMinimizeStalling = YES;
     }
 
     // Серверный прогрев отключён: SoundCloud отдаёт Render 403, /warm бесполезен.
@@ -5673,6 +5674,18 @@ static void startReplacementAudio(NSString *trackKey, NSString *scUrl, double in
 
     if (!g_streamCache || !g_streamCacheTimestamps) {
         loadStreamCacheFromDisk();
+    }
+
+    // СКАЧАННЫЙ ФАЙЛ ВАЖНЕЕ СЕТЕВОГО ПОТОКА: если трек уже в локальном кэше,
+    // играем с диска даже при включённом интернете (стрим на iOS вставал через секунду).
+    NSString *localCachedNow = scCachedAudioPathForTrack(scUrl);
+    if (localCachedNow) {
+        g_streamCache[scUrl] = [NSURL fileURLWithPath:localCachedNow];
+        g_streamCacheTimestamps[scUrl] = @([NSDate timeIntervalSinceReferenceDate]);
+        isReplacementLoading = NO;
+        NSLog(@"[AntiCensor] playing from local cache (priority): %@", localCachedNow.lastPathComponent);
+        playStreamUrl([NSURL fileURLWithPath:localCachedNow], trackKey, 0.0);
+        return;
     }
 
     NSURL *cached = g_streamCache[scUrl];
