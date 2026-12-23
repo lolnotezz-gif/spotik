@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.48-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112146
+#define ANTICENSOR_VERSION_STRING @"v5.6.50-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112148
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -5889,10 +5889,10 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
     }
 
     if (hasRate) {
-        // rate=0 при нулевой позиции = Spotify не может играть трек, а не пауза пользователя
-        BOOL rateTrusted = isPlaying || !hasElapsed || position > 1.0;
-        if (rateTrusted) {
-            isSpotifyCurrentlyPlaying = isPlaying;
+        // rate=0 от Spotify НЕ является паузой пользователя (он его и не играл —
+        // трек недоступен в регионе). Ставим «играет» только по факту rate>0.
+        if (isPlaying) {
+            isSpotifyCurrentlyPlaying = YES;
         }
     }
 
@@ -5912,13 +5912,7 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
 
     if (isSameTrackAndUrl) {
         if (ourAudioPlayer != nil) {
-            if (hasRate && !isPlaying && (!hasElapsed || position > 1.0)) {
-                // Пользователь явно нажал ПАУЗУ
-                isSpotifyCurrentlyPlaying = NO;
-                if (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
-                    [ourAudioPlayer pause];
-                }
-            } else if (hasRate && isPlaying) {
+            if (hasRate && isPlaying) {
                 // Пользователь нажал PLAY
                 isSpotifyCurrentlyPlaying = YES;
                 if (ourAudioPlayer.timeControlStatus != AVPlayerTimeControlStatusPlaying && !g_isPlayerSeeking) {
@@ -8531,6 +8525,36 @@ static void (*orig_UIControl_sendActionsForControlEvents)(id, SEL, UIControlEven
 static void custom_UIControl_sendActionsForControlEvents(UIControl *self, SEL _cmd, UIControlEvents events) {
     if (orig_UIControl_sendActionsForControlEvents) {
         orig_UIControl_sendActionsForControlEvents(self, _cmd, events);
+    }
+    if ((events & UIControlEventTouchUpInside) != 0 && ourAudioPlayer && [self isKindOfClass:[UIButton class]]) {
+        // Пауза/плей, нажатые ВНУТРИ приложения Spotify: раньше мы определяли это
+        // по rate=0, но Spotify отдаёт rate=0 и для недоступных треков (они не играют),
+        // из-за чего замена вставала через секунду. Ловим саму кнопку в нижней панели.
+        UIButton *b = (UIButton *)self;
+        if (b.tag != 0xAC777) {
+            NSString *label = [[b accessibilityLabel] lowercaseString];
+            label = [label stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]];
+            BOOL bottomBar = NO;
+            UIWindow *win = b.window;
+            if (win) {
+                CGRect r = [b convertRect:b.bounds toView:win];
+                bottomBar = ((r.origin.y + r.size.height * 0.5) > (win.bounds.size.height - 260.0));
+            }
+            if (bottomBar && label.length > 0) {
+                if ([label isEqualToString:@"pause"] || [label isEqualToString:@"пауза"] || [label isEqualToString:@"pause playback"]) {
+                    NSLog(@"[AntiCensor] in-app PAUSE tapped");
+                    [ourAudioPlayer pause];
+                    isSpotifyCurrentlyPlaying = NO;
+                    updateNowPlayingCenter();
+                } else if ([label isEqualToString:@"play"] || [label isEqualToString:@"воспроизвести"] || [label isEqualToString:@"воспроизведение"] || [label isEqualToString:@"play playback"]) {
+                    NSLog(@"[AntiCensor] in-app PLAY tapped");
+                    [[AVAudioSession sharedInstance] setActive:YES error:nil];
+                    [ourAudioPlayer play];
+                    isSpotifyCurrentlyPlaying = YES;
+                    updateNowPlayingCenter();
+                }
+            }
+        }
     }
     if ((events & (UIControlEventValueChanged | UIControlEventTouchUpInside | UIControlEventTouchUpOutside)) != 0) {
         if ([self isKindOfClass:[UISlider class]]) {
