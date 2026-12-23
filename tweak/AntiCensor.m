@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.43-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112141
+#define ANTICENSOR_VERSION_STRING @"v5.6.44-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112142
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -3678,7 +3678,7 @@ static UIImage *getSpotifySystemIcon(NSString *symbolName, CGFloat pointSize, UI
             isSpotifyCurrentlyPlaying = NO;
         } else {
             [ourAudioPlayer play];
-            isSpotifyCurrentlyPlaying = YES;
+            markUserPlaybackStart();
         }
         updateNowPlayingCenter();
         BOOL isPlaying = (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying && isSpotifyCurrentlyPlaying);
@@ -3789,7 +3789,7 @@ static void custom_UICollectionViewCell_layoutSubviews(UICollectionViewCell *sel
             isSpotifyCurrentlyPlaying = NO;
         } else {
             [ourAudioPlayer play];
-            isSpotifyCurrentlyPlaying = YES;
+            markUserPlaybackStart();
         }
         updateNowPlayingCenter();
         cleanupRogueBanners();
@@ -5388,6 +5388,16 @@ static void presentAlbumNowPlayingScreen(int trackIdx);
 // Честная пауза: Spotify прислал rate=0 и держит его >0.8с — ставим на паузу и нашу замену.
 // (Раньше мы реагировали только на этот же сигнал, но без защиты от дребезга,
 //  а после 5.6.31 появился сторож, который всё ломал. Сторожа больше нет.)
+
+// Пользователь сам нажал Play (наша кнопка / локскрин / наушники).
+// Spotify при этом может остаться на паузе — его rate=0 нельзя принимать за паузу,
+// пока он снова реально не заиграет. Иначе замена вставала через ~0.8 сек.
+static void markUserPlaybackStart(void) {
+    isSpotifyCurrentlyPlaying = YES;
+    g_spotifyRatePositiveSeen = NO;
+    g_spotifyRateZeroSince = 0;
+}
+
 static void enforceSpotifyPauseState(void) {
     if (!ourAudioPlayer || !isSpotifyCurrentlyPlaying) return;
     // Пользователь мог включить замену, пока Spotify стоял на паузе (кнопка Play в плеере).
@@ -6581,7 +6591,7 @@ static void showSoundCloudInputPrompt(NSString *uri, NSString *title, NSString *
                 // Сбрасываем старый плеер для немедленного старта с 0.0 секунды
                 currentPlayingKey = nil;
                 currentPlayingUrl = nil;
-                isSpotifyCurrentlyPlaying = YES;
+                markUserPlaybackStart();
                 startReplacementAudio(uri ?: (title ?: disp), inputUrl, 0.0);
             }
         }];
@@ -7247,7 +7257,7 @@ static void presentTextInput(UIViewController *host, NSString *header, NSString 
     } else {
         [[AVAudioSession sharedInstance] setActive:YES error:nil];
         [ourAudioPlayer play];
-        isSpotifyCurrentlyPlaying = YES;
+        markUserPlaybackStart();
     }
     [self updatePlayButton];
 }
@@ -8881,7 +8891,7 @@ __attribute__((constructor)) static void initAntiCensor(void) {
         if (ourAudioPlayer) {
             [[AVAudioSession sharedInstance] setActive:YES error:nil];
             [ourAudioPlayer play];
-            isSpotifyCurrentlyPlaying = YES;
+            markUserPlaybackStart();
             updateNowPlayingCenter();
             return MPRemoteCommandHandlerStatusSuccess;
         }
@@ -8908,7 +8918,7 @@ __attribute__((constructor)) static void initAntiCensor(void) {
             } else {
                 [[AVAudioSession sharedInstance] setActive:YES error:nil];
                 [ourAudioPlayer play];
-                isSpotifyCurrentlyPlaying = YES;
+                markUserPlaybackStart();
             }
             updateNowPlayingCenter();
             return MPRemoteCommandHandlerStatusSuccess;
