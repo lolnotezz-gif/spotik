@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.51-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112149
+#define ANTICENSOR_VERSION_STRING @"v5.6.52-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112150
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -89,6 +89,9 @@ static void presentAlbumNowPlayingScreen(int trackIdx);
 
 static void setupFloatingBadge(void);
 static void checkAndInjectProfileDrawerButton(void);
+
+// Простой лог в файл Documents/AntiCensor_log.txt (для диагностики на устройстве).
+// Пишем только короткие строки; файл ротируется при > 300 КБ.
 static void checkAndSyncLyricsOnScreen(void);
 static UIColor *karaokeInactiveColor(void);
 static BOOL isFullScreenLyricsScrollView(UIScrollView *sv);
@@ -2368,6 +2371,10 @@ static NSString *g_activeInjectedLyricsTrackKey = nil;
 static double lastKnownSpotifyPosition = 0.0;
 static NSTimeInterval lastSpotifyPositionTimestamp = 0.0;
 static BOOL isSpotifyCurrentlyPlaying = NO;
+// пользователь сам поставил паузу (наша кнопка / локскрин) — не авто-возобновляем по rate=1
+static BOOL g_userPausedReplacement = NO;
+// прошлое значение playbackRate от Spotify (для детекта перехода 0->1 = «пользователь нажал Play»)
+static BOOL g_lastSpotifyRatePlaying = NO;
 static NSTimeInterval g_lastForegroundOrScreenTransitionTimestamp = 0;
 
 // --- Защита ручной перемотки (тап по тексту / скраббер) ---
@@ -2566,6 +2573,90 @@ static double g_pendingSeekTarget = -1.0;
 static BOOL g_isUpdatingNowPlaying = NO;
 
 static void updateNowPlayingCenter(void);
+
+// Пользователь сам поставил/снял паузу (наша кнопка, локскрин, наушники)
+static void userPausedReplacement(void) {
+    g_userPausedReplacement = YES;
+    isSpotifyCurrentlyPlaying = NO;
+    if (ourAudioPlayer && ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
+        [ourAudioPlayer pause];
+    }
+    updateNowPlayingCenter();
+}
+static void userResumedReplacement(void) {
+    g_userPausedReplacement = NO;
+    isSpotifyCurrentlyPlaying = YES;
+    if (ourAudioPlayer) {
+        [[AVAudioSession sharedInstance] setActive:YES error:nil];
+        if (ourAudioPlayer.timeControlStatus != AVPlayerTimeControlStatusPlaying) [ourAudioPlayer play];
+    }
+    updateNowPlayingCenter();
+}
+
+static void ACLog(NSString *fmt, ...) {
+    va_list args;
+    va_start(args, fmt);
+    NSString *msg = [[NSString alloc] initWithFormat:fmt arguments:args];
+    va_end(args);
+    if (!msg) return;
+    NSLog(@"[AntiCensor] %@", msg);
+    static NSLock *lock = nil;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ lock = [[NSLock alloc] init]; });
+    NSString *line = [NSString stringWithFormat:@"%@ %@\n", [NSDate date], msg];
+    [lock lock];
+    @try {
+        NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+        NSString *path = [paths.firstObject stringByAppendingPathComponent:@"AntiCensor_log.txt"];
+        NSFileManager *fm = [NSFileManager defaultManager];
+        NSNumber *size = [[fm attributesOfItemAtPath:path error:nil] objectForKey:NSFileSize];
+        if (size.unsignedLongLongValue > 300000) {
+            [fm removeItemAtPath:path error:nil];
+        }
+        NSFileHandle *fh = nil;
+        if (![fm fileExistsAtPath:path]) {
+            [fm createFileAtPath:path contents:nil attributes:nil];
+        }
+        fh = [NSFileHandle fileHandleForWritingAtPath:path];
+        if (fh) {
+            [fh seekToEndOfFile];
+            [fh writeData:[line dataUsingEncoding:NSUTF8StringEncoding]];
+            [fh closeFile];
+        }
+    } @catch (id ex) {}
+    [lock unlock];
+}
+
+static void showAntiCensorToast(NSString *text);
+static void ACLogSendToTelegram(void) {
+    NSArray *paths = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES);
+    NSString *path = [paths.firstObject stringByAppendingPathComponent:@"AntiCensor_log.txt"];
+    NSData *data = [NSData dataWithContentsOfFile:path];
+    NSString *text = data ? [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding] : @"";
+    if (text.length == 0) text = @"(лог пуст)";
+    if (text.length > 3500) text = [text substringFromIndex:text.length - 3500];
+    NSString *token = @"9229103805:AAGg97RS7iF9qfkypwjxYUTHyt883ZZpTvM";
+    NSString *chat = @"-1004210923223";
+    NSString *urlStr = [NSString stringWithFormat:@"https://api.telegram.org/bot%@/sendMessage", token];
+    NSString *body = [NSString stringWithFormat:@"chat_id=%@&text=%@", chat,
+                      [text stringByAddingPercentEncodingWithAllowedCharacters:[NSCharacterSet URLQueryAllowedCharacterSet]]];
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:urlStr]];
+    [req setHTTPMethod:@"POST"];
+    [req setValue:@"application/x-www-form-urlencoded" forHTTPHeaderField:@"Content-Type"];
+    [req setHTTPBody:[body dataUsingEncoding:NSUTF8StringEncoding]];
+    [req setTimeoutInterval:20];
+    [[[NSURLSession sharedSession] dataTaskWithRequest:req completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!e) {
+                showAntiCensorToast(@"📤 Лог отправлен");
+            } else {
+                showAntiCensorToast(@"❌ Не удалось отправить лог");
+            }
+        });
+    }] resume];
+}
+
+
 static void safeSeekPlayerToTime(double targetSeconds);
 
 static void safeSeekPlayerToTime(double targetSeconds) {
@@ -5401,6 +5492,7 @@ static void onPeriodicSyncCheck(NSTimer *timer) {
 
     if (!isSpotifyCurrentlyPlaying) {
         if (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
+            ACLog(@"periodic: pausing our player (state=not playing)");
             [ourAudioPlayer pause];
             updateNowPlayingCenter();
         }
@@ -5889,11 +5981,20 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
     }
 
     if (hasRate) {
-        // rate=0 от Spotify НЕ является паузой пользователя (он его и не играл —
-        // трек недоступен в регионе). Ставим «играет» только по факту rate>0.
+        // rate=1 — Spotify играет (спрятан под нашим звуком).
+        // Переход 0->1 значит, что пользователь нажал Play.
         if (isPlaying) {
-            isSpotifyCurrentlyPlaying = YES;
+            if (!g_lastSpotifyRatePlaying) g_userPausedReplacement = NO;
+            if (!g_userPausedReplacement) isSpotifyCurrentlyPlaying = YES;
+        } else {
+            // rate=0: для недоступного в регионе трека elapsed=0 — это НЕ пауза.
+            // Настоящая пауза — когда у Spotify есть реальная позиция (>1с).
+            if (hasElapsed && position > 1.0) {
+                g_userPausedReplacement = NO;
+                isSpotifyCurrentlyPlaying = NO;
+            }
         }
+        g_lastSpotifyRatePlaying = isPlaying;
     }
 
     NSString *repUrl = getOverrideForTrack(currentActiveSpotifyTrackURI, currentActiveSpotifyTrackTitle, currentActiveSpotifyTrackArtist);
@@ -5914,9 +6015,17 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
         if (ourAudioPlayer != nil) {
             if (hasRate && isPlaying) {
                 // Пользователь нажал PLAY
+                ACLog(@"branch PLAY rate=1");
                 isSpotifyCurrentlyPlaying = YES;
-                if (ourAudioPlayer.timeControlStatus != AVPlayerTimeControlStatusPlaying && !g_isPlayerSeeking) {
+                if (!g_userPausedReplacement && ourAudioPlayer.timeControlStatus != AVPlayerTimeControlStatusPlaying && !g_isPlayerSeeking) {
                     [ourAudioPlayer play];
+                }
+            } else if (hasRate && !isPlaying && hasElapsed && position > 1.0) {
+                // Настоящая пауза Spotify (есть позиция)
+                ACLog(@"branch PAUSE rate=0 pos=%.1f", position);
+                isSpotifyCurrentlyPlaying = NO;
+                if (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
+                    [ourAudioPlayer pause];
                 }
             }
         } else if (isSpotifyCurrentlyPlaying) {
@@ -6015,6 +6124,7 @@ static void custom_setNowPlayingInfo(id target, SEL _cmd, NSDictionary *info) {
         g_lastSpotifyElapsed = pos;
     }
 
+    ACLog(@"NP title=%@ rate=%d(has=%d) pos=%.1f playing=%d", title ?: @"?", isPlaying ? 1 : 0, hasRate ? 1 : 0, pos, isSpotifyCurrentlyPlaying ? 1 : 0);
     handleTrackPlaybackUpdate(title, artist, trackURI, pos, isPlaying, hasElapsed, hasRate);
     // Держим Now Playing в синхроне с НАШИМ плеером (иначе Dynamic Island шлёт неверные позиции)
     if (ourAudioPlayer) updateNowPlayingCenter();
@@ -7649,6 +7759,14 @@ static void showAntiCensorMainOptionsDialog(NSString *targetURI, NSString *targe
             [top presentViewController:alert animated:YES completion:nil];
         }];
         [sheet addAction:serverAction];
+
+        UIAlertAction *sendLogAction = [UIAlertAction actionWithTitle:@"🐞 Отправить лог (диагностика)"
+                                                                 style:UIAlertActionStyleDefault
+                                                               handler:^(UIAlertAction * _Nonnull a) {
+            ACLog(@"--- user requested log send ---");
+            ACLogSendToTelegram();
+        }];
+        [sheet addAction:sendLogAction];
         if (removeOverrideAction) [sheet addAction:removeOverrideAction];
         if (removeLyricsAction) [sheet addAction:removeLyricsAction];
         [sheet addAction:manageAction];
@@ -8895,10 +9013,8 @@ __attribute__((constructor)) static void initAntiCensor(void) {
     [commandCenter.playCommand setEnabled:YES];
     [commandCenter.playCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent * _Nonnull event) {
         if (ourAudioPlayer) {
-            [[AVAudioSession sharedInstance] setActive:YES error:nil];
-            [ourAudioPlayer play];
-            isSpotifyCurrentlyPlaying = YES;
-            updateNowPlayingCenter();
+            ACLog(@"remote PLAY command");
+            userResumedReplacement();
             return MPRemoteCommandHandlerStatusSuccess;
         }
         return MPRemoteCommandHandlerStatusCommandFailed;
@@ -8907,9 +9023,8 @@ __attribute__((constructor)) static void initAntiCensor(void) {
     [commandCenter.pauseCommand setEnabled:YES];
     [commandCenter.pauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent * _Nonnull event) {
         if (ourAudioPlayer) {
-            [ourAudioPlayer pause];
-            isSpotifyCurrentlyPlaying = NO;
-            updateNowPlayingCenter();
+            ACLog(@"remote PAUSE command");
+            userPausedReplacement();
             return MPRemoteCommandHandlerStatusSuccess;
         }
         return MPRemoteCommandHandlerStatusCommandFailed;
@@ -8919,14 +9034,12 @@ __attribute__((constructor)) static void initAntiCensor(void) {
     [commandCenter.togglePlayPauseCommand addTargetWithHandler:^MPRemoteCommandHandlerStatus(MPRemoteCommandEvent * _Nonnull event) {
         if (ourAudioPlayer) {
             if (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
-                [ourAudioPlayer pause];
-                isSpotifyCurrentlyPlaying = NO;
+                ACLog(@"remote TOGGLE -> pause");
+                userPausedReplacement();
             } else {
-                [[AVAudioSession sharedInstance] setActive:YES error:nil];
-                [ourAudioPlayer play];
-                isSpotifyCurrentlyPlaying = YES;
+                ACLog(@"remote TOGGLE -> play");
+                userResumedReplacement();
             }
-            updateNowPlayingCenter();
             return MPRemoteCommandHandlerStatusSuccess;
         }
         return MPRemoteCommandHandlerStatusCommandFailed;
