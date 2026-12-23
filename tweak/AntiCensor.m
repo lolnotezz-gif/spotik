@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.44-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112142
+#define ANTICENSOR_VERSION_STRING @"v5.6.45-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112143
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -5404,6 +5404,8 @@ static void enforceSpotifyPauseState(void) {
     // Пользователь мог включить замену, пока Spotify стоял на паузе (кнопка Play в плеере).
     // В этом случае rate=0 у Spotify — норма, а не «пользователь нажал паузу».
     if (!g_spotifyRatePositiveSeen) return;
+    // Spotify на нуле (трек не запускался/недоступен) — это не пауза пользователя
+    if (g_lastSpotifyElapsed <= 1.0) return;
     NSTimeInterval now = [NSDate timeIntervalSinceReferenceDate];
     if (g_lastSpotifyRate > 0.01) { g_spotifyRateZeroSince = 0; return; }
     if (g_spotifyRateZeroSince == 0) g_spotifyRateZeroSince = now;
@@ -5792,6 +5794,9 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
     if (title && title.length > 0) {
         if (![title isEqualToString:currentActiveSpotifyTrackTitle]) {
             didTrackChange = YES;
+            // Spotify ещё НЕ играл этот трек — его rate=0 (трек недоступен/на паузе) не пауза
+            g_spotifyRatePositiveSeen = NO;
+            g_spotifyRateZeroSince = 0;
             currentActiveSpotifyTrackTitle = title;
             currentActiveSpotifyTrackArtist = artist ?: @"";
             currentActiveSpotifyTrackURI = trackURI;
@@ -5928,7 +5933,7 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
 
     if (isSameTrackAndUrl) {
         if (ourAudioPlayer != nil) {
-            if (hasRate && !isPlaying && g_spotifyRatePositiveSeen) {
+            if (hasRate && !isPlaying && g_spotifyRatePositiveSeen && g_lastSpotifyElapsed > 1.0) {
                 // Пользователь явно нажал ПАУЗУ
                 isSpotifyCurrentlyPlaying = NO;
                 if (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
