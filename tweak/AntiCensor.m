@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.46-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112144
+#define ANTICENSOR_VERSION_STRING @"v5.6.47-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112145
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -5849,13 +5849,17 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
             NSTimeInterval sinceFg = [NSDate timeIntervalSinceReferenceDate] - g_lastForegroundOrScreenTransitionTimestamp;
             BOOL justReturnedFromBg = (sinceFg >= 0.0 && sinceFg < 2.0);
 
-            if (!isStartupNoise && !didTrackChange && !justReturnedFromBg) {
+            // Если Spotify отдаёт rate=0 (он не играет/трек недоступен) — его elapsed недостоверен
+            BOOL spotifyIsPlayingNow = !(hasRate && !isPlaying);
+            if (!isStartupNoise && !didTrackChange && !justReturnedFromBg && spotifyIsPlayingNow) {
                 // Если разница во времени больше 0.8 сек — ЭТО ТАП ПО ТЕКСТУ В СПОТИФАЕ ИЛИ ПЕРЕМОТКА!
                 // spuriousZero оставлен только как защита от дикого «0» глубоко в треке;
                 // порог снижен, чтобы тап по ранним строкам текста не игнорировался.
                 // Откаты назад запрещены: именно они «перематывали на 2 секунды».
                 // Назад двигаем только по явному тапу пользователя (отдельные хуки).
-                BOOL spuriousZero = (position < 0.5 && ourTime > 30.0);
+                // Spotify в РФ для незапустившегося трека шлёт elapsed=0 постоянно (раз в ~секунду).
+                // Это НЕ позиция — иначе замена перематывается на 0 каждую секунду.
+                BOOL spuriousZero = (position < 1.5 && ourTime > 1.5);
                 // ГЛАВНЫЙ ФИКС ЗАДЕРЖКИ ПЕРЕМОТКИ: позиция, пришедшая из Spotify уже после
                 // нашей собственной перемотки (устаревшая/откатывающая), игнорируется.
                 BOOL positionTrusted = isElapsedPositionTrusted(position);
@@ -5872,7 +5876,11 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
     }
 
     if (hasRate) {
-        isSpotifyCurrentlyPlaying = isPlaying;
+        // rate=0 при нулевой позиции = Spotify не может играть трек, а не пауза пользователя
+        BOOL rateTrusted = isPlaying || !hasElapsed || position > 1.0;
+        if (rateTrusted) {
+            isSpotifyCurrentlyPlaying = isPlaying;
+        }
     }
 
     NSString *repUrl = getOverrideForTrack(currentActiveSpotifyTrackURI, currentActiveSpotifyTrackTitle, currentActiveSpotifyTrackArtist);
@@ -5891,7 +5899,7 @@ static void handleTrackPlaybackUpdate(NSString *title, NSString *artist, NSStrin
 
     if (isSameTrackAndUrl) {
         if (ourAudioPlayer != nil) {
-            if (hasRate && !isPlaying) {
+            if (hasRate && !isPlaying && (!hasElapsed || position > 1.0)) {
                 // Пользователь явно нажал ПАУЗУ
                 isSpotifyCurrentlyPlaying = NO;
                 if (ourAudioPlayer.timeControlStatus == AVPlayerTimeControlStatusPlaying) {
