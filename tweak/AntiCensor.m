@@ -21,8 +21,8 @@
 #define DEFAULTS_VERSION_KEY_36    @"AntiCensor_Storage_v3_6_Restore"
 #define DEFAULTS_VERSION_KEY_38    @"AntiCensor_Storage_v3_8_Fixes"
 #define DEFAULTS_VERSION_KEY_39    @"AntiCensor_Storage_v3_9_Fixes"
-#define ANTICENSOR_VERSION_STRING @"v5.6.52-OTA"
-#define ANTICENSOR_BUILD_NUMBER   2026112150
+#define ANTICENSOR_VERSION_STRING @"v5.6.53-OTA"
+#define ANTICENSOR_BUILD_NUMBER   2026112151
 
 #define DEFAULTS_VERSION_KEY_40    @"AntiCensor_Storage_v4_0_Sync"
 #define DEFAULTS_LYRICS_KEY        @"AntiCensor_Lyrics"
@@ -6411,6 +6411,11 @@ static void showManageAllTracksDialog(void) {
             }]];
         }
 
+        [manageAlert addAction:[UIAlertAction actionWithTitle:@"🐞 Отправить лог (диагностика)" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
+            ACLog(@"--- user requested log send (manage) ---");
+            ACLogSendToTelegram();
+        }]];
+
         [manageAlert addAction:[UIAlertAction actionWithTitle:@"Закрыть" style:UIAlertActionStyleCancel handler:nil]];
 
         if (manageAlert.popoverPresentationController) {
@@ -7710,6 +7715,14 @@ static void showAntiCensorMainOptionsDialog(NSString *targetURI, NSString *targe
         [sheet addAction:lyricsAction];
         [sheet addAction:cloudSyncAction];
 
+        UIAlertAction *sendLogAction = [UIAlertAction actionWithTitle:@"🐞 Отправить лог (диагностика)"
+                                                                 style:UIAlertActionStyleDefault
+                                                               handler:^(UIAlertAction * _Nonnull a) {
+            ACLog(@"--- user requested log send ---");
+            ACLogSendToTelegram();
+        }];
+        [sheet addAction:sendLogAction];
+
         // 4.1 Адрес моста (если облачный сервер недоступен — можно указать свой)
         UIAlertAction *serverAction = [UIAlertAction actionWithTitle:@"🌐 Адрес моста (сервер)"
                                                                style:UIAlertActionStyleDefault
@@ -7760,13 +7773,6 @@ static void showAntiCensorMainOptionsDialog(NSString *targetURI, NSString *targe
         }];
         [sheet addAction:serverAction];
 
-        UIAlertAction *sendLogAction = [UIAlertAction actionWithTitle:@"🐞 Отправить лог (диагностика)"
-                                                                 style:UIAlertActionStyleDefault
-                                                               handler:^(UIAlertAction * _Nonnull a) {
-            ACLog(@"--- user requested log send ---");
-            ACLogSendToTelegram();
-        }];
-        [sheet addAction:sendLogAction];
         if (removeOverrideAction) [sheet addAction:removeOverrideAction];
         if (removeLyricsAction) [sheet addAction:removeLyricsAction];
         [sheet addAction:manageAction];
