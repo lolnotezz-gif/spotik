@@ -90,6 +90,7 @@ static void presentAlbumNowPlayingScreen(int trackIdx);
 static void setupFloatingBadge(void);
 static void checkAndInjectProfileDrawerButton(void);
 static void checkAndSyncLyricsOnScreen(void);
+static void markUserPlaybackStart(void);
 static UIColor *karaokeInactiveColor(void);
 static BOOL isFullScreenLyricsScrollView(UIScrollView *sv);
 static NSString *getServerURL(void);
